@@ -50,6 +50,9 @@ const TASK_OPT_FIELDS = [
   "custom_fields.id_prefix",
   "custom_fields.representation_type",
   "custom_fields.display_value",
+  "custom_fields.enabled",
+  "custom_fields.enum_value.name",
+  "custom_fields.enum_value.color",
   "completed",
   "due_on",
   "due_at",
@@ -59,8 +62,10 @@ const TASK_OPT_FIELDS = [
   "assignee_section.name",
   "projects.gid",
   "projects.name",
+  "projects.color",
   "memberships.project.gid",
   "memberships.project.name",
+  "memberships.project.color",
   "memberships.section.gid",
   "memberships.section.name",
   "tags.gid",
@@ -75,11 +80,6 @@ const DETAIL_OPT_FIELDS = [
   "assignee.name",
   "assignee.photo.image_60x60",
   "dependencies.gid",
-  "projects.color",
-  "memberships.project.color",
-  "custom_fields.enabled",
-  "custom_fields.enum_value.name",
-  "custom_fields.enum_value.color",
   "custom_fields.multi_enum_values.name",
   "custom_fields.multi_enum_values.color",
 ].join(",");
@@ -307,6 +307,12 @@ function mapWireTask(raw: typeof WireTask.Type): AsanaTaskSummary {
   const titleId = raw.name?.trim().split(/[\s:]/, 1)[0]?.toUpperCase();
   const id =
     ids.find((value) => value.toUpperCase() === titleId) ?? (ids.length === 1 ? ids[0] : null);
+  const status = raw.custom_fields?.find(
+    (field) =>
+      field.enabled !== false &&
+      field.name?.trim().toLowerCase() === "status" &&
+      (field.enum_value || field.display_value?.trim()),
+  );
   const assigneeSectionName = raw.assignee_section?.name?.trim() || null;
   return {
     gid: raw.gid,
@@ -320,6 +326,11 @@ function mapWireTask(raw: typeof WireTask.Type): AsanaTaskSummary {
     notes: raw.notes ?? "",
     assigneeSectionName:
       assigneeSectionName && assigneeSectionName !== "(no section)" ? assigneeSectionName : null,
+    status: status?.enum_value
+      ? mapChoice(status.enum_value)
+      : status?.display_value
+        ? { gid: status.gid, name: status.display_value.trim(), color: null }
+        : undefined,
     projects,
     memberships,
     tags,

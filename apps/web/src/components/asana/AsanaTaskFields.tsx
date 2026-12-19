@@ -1,5 +1,5 @@
 import type { AsanaTag, AsanaTaskDetail } from "@t3tools/contracts";
-import { T, useLocale } from "gt-react";
+import { T, useGT, useLocale } from "gt-react";
 import {
   CalendarIcon,
   ChevronDownIcon,
@@ -11,36 +11,7 @@ import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
 
-const colors: Readonly<Record<string, string>> = {
-  red: "#ff8c90",
-  pink: "#ffc7be",
-  magenta: "#e99bed",
-  purple: "#c5a6ff",
-  violet: "#b9a2ff",
-  indigo: "#a9afff",
-  blue: "#8fcaff",
-  sky: "#8cdcf8",
-  "sky-blue": "#8cdcf8",
-  "blue-green": "#94edda",
-  teal: "#94edda",
-  aqua: "#94edda",
-  green: "#a4e7a6",
-  "yellow-green": "#c8eb86",
-  lime: "#c8eb86",
-  yellow: "#fce27a",
-  "yellow-orange": "#fac24f",
-  orange: "#ff9e48",
-  "red-orange": "#ffac91",
-  "light-red": "#ffc7be",
-  "light-orange": "#ffd49b",
-  "light-yellow": "#fce99a",
-};
-
-function asanaColor(value: string | null | undefined) {
-  if (!value) return undefined;
-  const name = value.replace(/^dark-/, "");
-  return colors[name] ?? colors[name.replace(/^light-/, "")];
-}
+import { asanaColor, AsanaStatus } from "./AsanaLabels";
 
 function FieldChoice({ choice }: { readonly choice: AsanaTag }) {
   const backgroundColor = asanaColor(choice.color);
@@ -95,16 +66,20 @@ export function AsanaAvatar({
 }
 
 export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }) {
-  const { task, assignee, dependencies = [], customFields = [] } = detail;
+  const { task, assignee, dependencies = [] } = detail;
+  const customFields = (detail.customFields ?? []).filter(
+    (field) => !task.status || field.name.trim().toLowerCase() !== "status",
+  );
   const [expanded, setExpanded] = useState(false);
   const locale = useLocale();
+  const gt = useGT();
   const due = task.dueAt ?? (task.dueOn ? task.dueOn + "T00:00:00" : null);
   const projects = task.projects.length
     ? task.projects
     : task.memberships.map((item) => item.project);
   return (
-    <section className="flex flex-col gap-4">
-      <dl className="grid grid-cols-[minmax(6.5rem,26%)_minmax(0,1fr)] items-center gap-x-2 gap-y-1 text-xs [&>dd]:flex [&>dd]:min-h-8 [&>dd]:flex-wrap [&>dd]:items-center [&>dd]:gap-x-2.5 [&>dd]:gap-y-1 [&>dd]:text-sm [&>dd]:wrap-anywhere [&>dt]:text-foreground/90">
+    <section className="flex flex-col gap-3">
+      <dl className="grid grid-cols-[minmax(5.5rem,28%)_minmax(0,1fr)] items-center gap-x-2 gap-y-2 text-xs [&>dd]:flex [&>dd]:min-h-6 [&>dd]:flex-wrap [&>dd]:items-center [&>dd]:gap-x-2.5 [&>dd]:gap-y-1 [&>dd]:text-sm @max-[25rem]/detail:[&>dd]:text-xs [&>dd]:wrap-anywhere [&>dt]:text-muted-foreground [&>dt]:wrap-anywhere">
         {assignee !== undefined ? (
           <>
             <dt>
@@ -115,7 +90,7 @@ export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }
                 <>
                   <AsanaAvatar name={assignee.name} photoUrl={assignee.photoUrl} />
                   <span>{assignee.name}</span>
-                  {task.assigneeSectionName ? (
+                  {(expanded || !customFields.length) && task.assigneeSectionName ? (
                     <span className="text-xs text-muted-foreground">
                       {task.assigneeSectionName}
                     </span>
@@ -135,9 +110,7 @@ export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }
         <dd>
           {due && Number.isFinite(Date.parse(due)) ? (
             <>
-              <span className="inline-flex size-6 items-center justify-center rounded-full border border-muted-foreground/70 text-muted-foreground">
-                <CalendarIcon className="size-3.5" aria-hidden />
-              </span>
+              <CalendarIcon className="mx-1 size-4 text-muted-foreground" aria-hidden />
               <time dateTime={task.dueAt ?? task.dueOn ?? undefined}>
                 {new Intl.DateTimeFormat(locale, {
                   weekday: "long",
@@ -154,29 +127,32 @@ export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }
             </span>
           )}
         </dd>
-        {detail.dependencies ? (
+        <dt>
+          <T>Status</T>
+        </dt>
+        <dd>
+          <AsanaStatus
+            name={task.status?.name ?? gt`No status`}
+            color={task.status?.color ?? null}
+          />
+        </dd>
+        {dependencies.length > 0 ? (
           <>
             <dt>
               <T>Dependencies</T>
             </dt>
             <dd>
-              {dependencies.length ? (
-                dependencies.map((item) => (
-                  <a
-                    key={item.gid}
-                    href={`https://app.asana.com/0/0/${encodeURIComponent(item.gid)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-info hover:underline"
-                  >
-                    {item.name ?? item.gid}
-                  </a>
-                ))
-              ) : (
-                <span className="text-muted-foreground">
-                  <T>None</T>
-                </span>
-              )}
+              {dependencies.map((item) => (
+                <a
+                  key={item.gid}
+                  href={`https://app.asana.com/0/0/${encodeURIComponent(item.gid)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-info hover:underline"
+                >
+                  {item.name ?? item.gid}
+                </a>
+              ))}
             </dd>
           </>
         ) : null}
@@ -193,7 +169,7 @@ export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }
           </>
         ) : null}
       </dl>
-      {projects.length ? (
+      {projects.length && (expanded || projects.length > 1 || !customFields.length) ? (
         <div className="space-y-2.5">
           <h3 className="flex items-center gap-1.5 text-sm font-semibold">
             <T>Projects</T>{" "}
@@ -255,8 +231,8 @@ export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
           >
+            <ChevronDownIcon aria-hidden className={cn("size-3.5", !expanded && "-rotate-90")} />
             {expanded ? <T>Hide custom fields</T> : <T>Show custom fields</T>}
-            <ChevronDownIcon aria-hidden className={cn("size-3", expanded && "rotate-180")} />
           </InlineButton>
         </div>
       ) : null}

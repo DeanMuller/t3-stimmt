@@ -75,6 +75,8 @@ describe("AsanaService", () => {
         if (method === "GET" && url.pathname === "/api/1.0/tasks") {
           expect(url.searchParams.get("opt_fields")).toContain("custom_fields.id_prefix");
           expect(url.searchParams.get("opt_fields")).toContain("custom_fields.name");
+          expect(url.searchParams.get("opt_fields")).toContain("custom_fields.enum_value.color");
+          expect(url.searchParams.get("opt_fields")).toContain("projects.color");
           expect(url.searchParams.get("opt_fields")).not.toContain("html_notes");
           expect(url.searchParams.get("completed_since")).toBe("now");
           const offset = url.searchParams.get("offset");
@@ -94,7 +96,15 @@ describe("AsanaService", () => {
                     permalink_url: "https://app.asana.com/0/proj-1/task-1",
                     notes: "Task description",
                     assignee_section: { name: "Do today" },
-                    projects: [{ gid: "proj-1", name: "Gartenwelt - In progress" }],
+                    projects: [{ gid: "proj-1", name: "Gartenwelt - In progress", color: "green" }],
+                    custom_fields: [
+                      { gid: "old", name: "Status", enabled: false, display_value: "Old" },
+                      {
+                        gid: "state",
+                        name: "Status",
+                        enum_value: { gid: "review", name: "Review on staging", color: "aqua" },
+                      },
+                    ],
                     memberships: [
                       {
                         project: { gid: "proj-1", name: "Gartenwelt - In progress" },
@@ -302,6 +312,13 @@ describe("AsanaService", () => {
         expect(myTasks.tasks).toHaveLength(2);
         expect(myTasks.tasks[0]?.gid).toBe("task-1");
         expect(myTasks.tasks[0]?.assigneeSectionName).toBe("Do today");
+        expect(myTasks.tasks[0]?.projects[0]?.color).toBe("green");
+        expect(myTasks.tasks[0]?.status).toEqual({
+          gid: "review",
+          name: "Review on staging",
+          color: "aqua",
+        });
+        expect(myTasks.tasks[1]?.status).toBeUndefined();
         expect(myTasks.tasks[1]?.assigneeSectionName).toBeNull();
         expect(myTasks.tasks[1]?.customId).toBe("TS-2077");
 

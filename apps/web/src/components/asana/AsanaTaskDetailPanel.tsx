@@ -11,6 +11,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isListedThreadLineage,
   type AsanaTaskSummary,
+  type AsanaTaskDetail,
   type AsanaUser,
   type EnvironmentId,
   type ModelSelection,
@@ -22,17 +23,21 @@ import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckCircle2Icon,
+  ChevronUpIcon,
+  ChevronDownIcon,
+  Maximize2Icon,
+  Minimize2Icon,
   CircleIcon,
   ExternalLinkIcon,
   MessageSquareIcon,
   SendIcon,
   XIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 
 import { asanaEnvironment } from "../../state/asana";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentQuery, type EnvironmentQueryView } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RelativeTime } from "../RelativeTime";
 import { Badge } from "../ui/badge";
@@ -53,10 +58,23 @@ import {
   type AsanaQuickRunInput,
 } from "./useAsanaQuickRun";
 
+export interface AsanaTaskDraft {
+  readonly comment?: string;
+  readonly posting?: boolean;
+  readonly instructions?: string;
+}
+
 interface AsanaTaskDetailPanelProps {
+  readonly draft: AsanaTaskDraft | undefined;
+  readonly onDraftChange: (patch: AsanaTaskDraft) => void;
   readonly environmentId: EnvironmentId;
   readonly task: AsanaTaskSummary;
   readonly viewer: AsanaUser | null;
+  readonly detailQuery: EnvironmentQueryView<AsanaTaskDetail>;
+  readonly expanded: boolean;
+  readonly onToggleExpanded: () => void;
+  readonly onPrevious: (() => void) | undefined;
+  readonly onNext: (() => void) | undefined;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
   readonly matchedThread: AsanaThreadMatch | null;
@@ -78,6 +96,13 @@ export function AsanaTaskDetailPanel({
   environmentId,
   task,
   viewer,
+  draft,
+  onDraftChange,
+  detailQuery,
+  expanded,
+  onToggleExpanded,
+  onPrevious,
+  onNext,
   projects,
   projectMappings,
   matchedThread,
@@ -94,14 +119,8 @@ export function AsanaTaskDetailPanel({
 }: AsanaTaskDetailPanelProps) {
   const gt = useGT();
   const commentsRef = useRef<HTMLElement>(null);
-  const detailQuery = useEnvironmentQuery(
-    asanaEnvironment.taskDetail({
-      environmentId,
-      input: { taskGid: task.gid },
-    }),
-  );
   const detail = detailQuery.data;
-  const activeTask = detail?.task ?? task;
+  const activeTask = detail ? { ...detail.task, projects: task.projects } : task;
   const displayKey = asanaTaskDisplayKey(activeTask);
   const displayTitle = asanaTaskDisplayTitle(activeTask);
 
@@ -134,19 +153,19 @@ export function AsanaTaskDetailPanel({
   const effectiveMatchedThread = matchedThread ?? olderMatchedThread;
 
   const postComment = useAtomCommand(asanaEnvironment.postComment, { reportFailure: false });
-  const [commentDraft, setCommentDraft] = useState("");
-  const [postingComment, setPostingComment] = useState(false);
+  const commentDraft = draft?.comment ?? "";
+  const postingComment = draft?.posting ?? false;
 
   const submitComment = async () => {
     const text = commentDraft.trim();
     if (!text || postingComment) return;
-    setPostingComment(true);
+    onDraftChange({ posting: true });
     const result = await postComment({
       environmentId,
       input: { taskGid: activeTask.gid, text },
     });
-    setPostingComment(false);
     if (result._tag === "Failure") {
+      onDraftChange({ posting: false });
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
@@ -155,7 +174,7 @@ export function AsanaTaskDetailPanel({
       });
       return;
     }
-    setCommentDraft("");
+    onDraftChange({ comment: "", posting: false });
     toastManager.add({
       type: "success",
       title: gt`Comment posted to Asana`,
@@ -163,68 +182,94 @@ export function AsanaTaskDetailPanel({
   };
 
   return (
-    <aside className="flex h-full min-h-0 w-full shrink-0 flex-col border-border bg-background lg:w-[30rem] lg:border-l xl:w-[34rem]">
-      <div className="flex flex-col gap-2 border-b border-border px-4 py-3">
-        <div className="flex items-start justify-between gap-2 max-lg:flex-col-reverse max-lg:items-stretch">
-          <h2 className="min-w-0 flex-1 pt-0.5 text-base font-semibold leading-snug wrap-anywhere text-foreground">
-            <span>{displayTitle}</span>{" "}
-            {displayKey ? (
-              <span className="ml-0.5 font-mono text-xs font-normal text-muted-foreground">
-                {displayKey}
-              </span>
-            ) : null}
-          </h2>
-
-          <div className="flex shrink-0 items-center justify-end gap-0.5 wco:pr-(--workspace-native-controls-inset)">
-            <Button
-              size="sm"
-              variant="ghost-muted"
-              aria-label={gt`Jump to comments`}
-              onClick={() => {
-                commentsRef.current?.scrollIntoView({ block: "start" });
-                commentsRef.current?.focus({ preventScroll: true });
-              }}
-            >
-              <MessageSquareIcon className="size-3.5" />
-              {detail ? <span className="tabular-nums">{detail.comments.length}</span> : null}
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt`Refresh task details`}
-              disabled={detailQuery.isPending}
-              onClick={detailQuery.refresh}
-            >
-              <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt`Open task in Asana`}
-              render={
-                <a href={activeTask.permalinkUrl} target="_blank" rel="noreferrer noopener" />
-              }
-            >
-              <ExternalLinkIcon className="size-3.5" />
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt`Close task detail`}
-              onClick={onClose}
-            >
-              <XIcon className="size-3.5" />
-            </Button>
-          </div>
+    <aside
+      className="@container/detail flex min-h-0 flex-1 flex-col bg-foreground/[0.01]"
+      aria-label={displayTitle}
+    >
+      <div className="flex h-13 shrink-0 items-center gap-0.5 pr-2.5 pl-4 @sm/detail:pr-3 @sm/detail:pl-5">
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+          {displayKey ?? <T>Details</T>}
+        </span>
+        <Button
+          size="sm"
+          variant="ghost-muted"
+          aria-label={gt`Jump to comments`}
+          onClick={() => {
+            commentsRef.current?.scrollIntoView({ block: "start" });
+            commentsRef.current?.focus({ preventScroll: true });
+          }}
+        >
+          <MessageSquareIcon className="size-3.5" />
+          {detail ? <span className="tabular-nums">{detail.comments.length}</span> : null}
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt`Refresh task details`}
+          disabled={detailQuery.isPending}
+          onClick={detailQuery.refresh}
+        >
+          <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt`Open task in Asana`}
+          render={<a href={activeTask.permalinkUrl} target="_blank" rel="noreferrer noopener" />}
+        >
+          <ExternalLinkIcon className="size-3.5" />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt`Previous task`}
+          disabled={!onPrevious}
+          onClick={onPrevious}
+        >
+          <ChevronUpIcon className="size-4" />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt`Next task`}
+          disabled={!onNext}
+          onClick={onNext}
+        >
+          <ChevronDownIcon className="size-4" />
+        </Button>
+        <div className="@max-[46rem]/asana:hidden">
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-label={expanded ? gt`Restore task list` : gt`Expand task`}
+            aria-pressed={expanded}
+            onClick={onToggleExpanded}
+          >
+            {expanded ? (
+              <Minimize2Icon className="size-3.5" />
+            ) : (
+              <Maximize2Icon className="size-3.5" />
+            )}
+          </Button>
         </div>
-
-        {effectiveMatchedThread ? (
-          <AsanaThreadLink thread={effectiveMatchedThread.thread} onOpenThread={onOpenThread} />
-        ) : null}
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt`Close task detail`}
+          onClick={onClose}
+        >
+          <XIcon className="size-4" />
+        </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
-        <div className="flex flex-col gap-5">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-5 @min-[23rem]/detail:px-4 @sm/detail:px-5">
+        <div className="flex flex-col gap-4">
+          <h2 className="text-xl font-semibold leading-tight tracking-tight text-pretty wrap-anywhere @max-[23rem]/detail:text-lg @lg/detail:text-2xl">
+            {displayTitle}
+          </h2>
+          {effectiveMatchedThread ? (
+            <AsanaThreadLink thread={effectiveMatchedThread.thread} onOpenThread={onOpenThread} />
+          ) : null}
           {activeTask.completed ? (
             <div>
               <Badge variant="success">
@@ -234,6 +279,8 @@ export function AsanaTaskDetailPanel({
           ) : (
             <AsanaQuickRunCard
               key={activeTask.gid}
+              initialInstructions={draft?.instructions}
+              onInstructionsChange={(instructions) => onDraftChange({ instructions })}
               environmentId={environmentId}
               task={activeTask}
               projects={projects}
@@ -267,6 +314,7 @@ export function AsanaTaskDetailPanel({
             </div>
           ) : null}
 
+          <Separator />
           <section className="flex flex-col gap-1.5">
             <h3 className="text-sm font-semibold">
               <T>Description</T>
@@ -355,48 +403,48 @@ export function AsanaTaskDetailPanel({
                 <T>No comments yet.</T>
               </p>
             ) : null}
-            <div className="flex items-start gap-2.5 pt-1">
-              {viewer ? (
-                <span className="mt-1.5 flex">
-                  <AsanaAvatar name={viewer.name} photoUrl={viewer.photoUrl} />
-                </span>
-              ) : null}
-              <InputGroup className="min-w-0 flex-1">
-                <Textarea
-                  unstyled
-                  className="min-w-0"
-                  rows={1}
-                  value={commentDraft}
-                  disabled={postingComment}
-                  aria-label={gt`Add a comment`}
-                  placeholder={gt`Add a comment…`}
-                  onChange={(event) => setCommentDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      (event.metaKey || event.ctrlKey) &&
-                      event.key === "Enter" &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      event.preventDefault();
-                      void submitComment();
-                    }
-                  }}
-                />
-                <InputGroupAddon align="inline-end" inset="pill">
-                  <Button
-                    size="icon-sm"
-                    variant="ghost-muted"
-                    aria-label={postingComment ? gt`Posting…` : gt`Post to Asana`}
-                    disabled={postingComment || commentDraft.trim().length === 0}
-                    onClick={() => void submitComment()}
-                  >
-                    <SendIcon className="size-4" />
-                  </Button>
-                </InputGroupAddon>
-              </InputGroup>
-            </div>
           </section>
         </div>
+      </div>
+      <div className="flex shrink-0 items-start gap-2.5 border-t bg-background px-4 py-3 @sm/detail:px-5">
+        {viewer ? (
+          <span className="mt-1.5 flex">
+            <AsanaAvatar name={viewer.name} photoUrl={viewer.photoUrl} />
+          </span>
+        ) : null}
+        <InputGroup className="min-w-0 flex-1">
+          <Textarea
+            unstyled
+            className="min-w-0 [&_textarea]:max-h-[min(9rem,25dvh)] [&_textarea]:resize-none"
+            rows={1}
+            value={commentDraft}
+            disabled={postingComment}
+            aria-label={gt`Add a comment`}
+            placeholder={gt`Add a comment…`}
+            onChange={(event) => onDraftChange({ comment: event.target.value })}
+            onKeyDown={(event) => {
+              if (
+                (event.metaKey || event.ctrlKey) &&
+                event.key === "Enter" &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                void submitComment();
+              }
+            }}
+          />
+          <InputGroupAddon align="inline-end" inset="pill">
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={postingComment ? gt`Posting…` : gt`Post to Asana`}
+              disabled={postingComment || commentDraft.trim().length === 0}
+              onClick={() => void submitComment()}
+            >
+              <SendIcon className="size-4" />
+            </Button>
+          </InputGroupAddon>
+        </InputGroup>
       </div>
     </aside>
   );
