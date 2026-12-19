@@ -2,7 +2,6 @@ import {
   DEFAULT_ASANA_QUICK_RUN_OPTIONS,
   hasAsanaFollowUpActions,
   matchAsanaTaskProject,
-  type AsanaMatchableThread,
   type AsanaMergeTarget,
   type AsanaQuickRunOptions,
   type AsanaThreadMatch,
@@ -41,6 +40,9 @@ import { cn } from "~/lib/utils";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useManagedPolicy } from "../../state/managedPolicy";
+import { usePaginatedBranches } from "../../state/queries";
+import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
+import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import {
   ComposerEffortColumn,
   ComposerPickerFooter,
@@ -59,7 +61,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { AsanaThreadLink } from "./AsanaThreadLink";
-import type { AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
+import type { AsanaQuickRunEnvMode, AsanaQuickRunInput } from "./useAsanaQuickRun";
 
 type LaunchTargetMode = "continue" | "new";
 
@@ -79,22 +81,8 @@ interface AsanaQuickRunCardProps {
   readonly compact?: boolean | undefined;
   readonly onSaveMapping?: (asanaProjectGid: string, projectId: ProjectId) => Promise<void>;
   readonly onOpenThread?: (threadId: ThreadId) => Promise<void>;
-  readonly onQuickRun: (input: {
-    readonly project: EnvironmentProject | null;
-    readonly options: AsanaQuickRunOptions;
-    readonly envMode: AsanaQuickRunEnvMode;
-    readonly modelSelection: ModelSelection | null;
-    readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread?: AsanaMatchableThread | null | undefined;
-  }) => Promise<boolean>;
-  readonly onOpenInDraft: (input: {
-    readonly project: EnvironmentProject | null;
-    readonly options: AsanaQuickRunOptions;
-    readonly envMode: AsanaQuickRunEnvMode;
-    readonly modelSelection?: ModelSelection | null | undefined;
-    readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread?: AsanaMatchableThread | null | undefined;
-  }) => Promise<void>;
+  readonly onQuickRun: (input: Omit<AsanaQuickRunInput, "task">) => Promise<boolean>;
+  readonly onOpenInDraft: (input: Omit<AsanaQuickRunInput, "task">) => Promise<void>;
 }
 
 export function AsanaQuickRunCard({
@@ -125,6 +113,11 @@ export function AsanaQuickRunCard({
   const [targetModeOverride, setTargetModeOverride] = useState<LaunchTargetMode | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
   const [envMode, setEnvMode] = useState<AsanaQuickRunEnvMode>("worktree");
+  const [baseOverride, setBaseOverride] = useState<{
+    projectKey: string;
+    branch?: string;
+    startFromOrigin?: boolean;
+  } | null>(null);
   const [modelSelectionOverride, setModelSelectionOverride] = useState<ModelSelection | null>(null);
   const [runtimeModeOverride, setRuntimeModeOverride] = useState<RuntimeMode | null>(null);
   const [options, setOptions] = useState<AsanaQuickRunOptions>(DEFAULT_ASANA_QUICK_RUN_OPTIONS);
@@ -183,14 +176,28 @@ export function AsanaQuickRunCard({
       : null;
 
   const effort = describeComposerEffort(traitsInput, settings.effortDisplay, "sm", messages);
-  const defaultRuntimeMode = resolveProjectSettings(
+  const projectSettings = resolveProjectSettings(
     settings,
     effectiveProject?.id ?? null,
     effectiveProject ?? undefined,
-  ).settings.defaultRuntimeMode;
+  ).settings;
+  const worktreeProject = !continuingExisting && envMode === "worktree" ? effectiveProject : null;
+  const projectKey = `${environmentId}:${effectiveProject?.id}`;
+  const override = baseOverride?.projectKey === projectKey ? baseOverride : null;
+  const baseRefs = usePaginatedBranches({
+    environmentId,
+    cwd: worktreeProject?.workspaceRoot ?? null,
+  });
+  const worktreeBase =
+    worktreeProject && baseRefs.data?.isRepo !== false
+      ? {
+          branch: override?.branch ?? resolveDefaultWorktreeBaseBranch(baseRefs.refs),
+          startFromOrigin: override?.startFromOrigin ?? projectSettings.newWorktreesStartFromOrigin,
+        }
+      : null;
   const { modes: compatibleRuntimeModes, mode: compatibleRuntimeMode } =
     resolveCompatibleRuntimeMode(
-      runtimeModeOverride ?? defaultRuntimeMode,
+      runtimeModeOverride ?? projectSettings.defaultRuntimeMode,
       activeEntry?.snapshot.supportedRuntimeModes,
     );
   const compatibleRuntimeModeOptions = resolveRuntimeModeOptions(
@@ -268,7 +275,17 @@ export function AsanaQuickRunCard({
   })();
 
   const writeResponseId = `asana-write-${compact ? "compact" : "detail"}-${task.gid}`;
+  const baseBranchId = `asana-base-${compact ? "compact" : "detail"}-${task.gid}`;
   const canLaunch = continuingExisting || effectiveProject !== null;
+  const launchInput = {
+    project: effectiveProject,
+    options,
+    envMode,
+    ...(worktreeBase ? { worktreeBase } : {}),
+    modelSelection: continuingExisting ? null : effectiveSelection,
+    runtimeMode: continuingExisting ? undefined : compatibleRuntimeMode,
+    continueThread: targetModeOverride === "new" ? null : matchedThread?.thread,
+  };
 
   const actionLabel =
     collapsed || (continuingExisting && options.mergeTarget !== "none")
@@ -287,17 +304,10 @@ export function AsanaQuickRunCard({
       size={collapsed ? "sm-multiline" : "multiline"}
       className={collapsed ? "max-w-[60%]" : "w-full"}
       aria-description={runLabel === actionLabel ? undefined : runLabel}
-      disabled={!canLaunch || launching}
+      disabled={!canLaunch || launching || (baseRefs.data?.isRepo && !worktreeBase?.branch)}
       onClick={() => {
         if (!canLaunch) return;
-        void onQuickRun({
-          project: effectiveProject,
-          options,
-          envMode,
-          modelSelection: continuingExisting ? null : effectiveSelection,
-          runtimeMode: continuingExisting ? undefined : compatibleRuntimeMode,
-          continueThread: targetModeOverride === "new" ? null : matchedThread?.thread,
-        });
+        void onQuickRun(launchInput);
       }}
     >
       {continuingRunning && !hasFollowUpActions ? (
@@ -320,6 +330,7 @@ export function AsanaQuickRunCard({
         effectiveProject?.title,
         model?.shortName ?? model?.name ?? effectiveSelection?.model,
         envMode === "worktree" ? gt`Worktree` : gt`Local`,
+        worktreeBase?.branch,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -355,7 +366,9 @@ export function AsanaQuickRunCard({
         <Select
           value={effectiveProject?.id ?? ""}
           onValueChange={(value) => {
-            if (value) setSelectedProjectId(value as ProjectId);
+            if (!value || value === effectiveProject?.id) return;
+            setSelectedProjectId(value as ProjectId);
+            setBaseOverride(null);
           }}
         >
           <SelectTrigger
@@ -563,6 +576,27 @@ export function AsanaQuickRunCard({
         ) : null}
       </div>
 
+      {worktreeProject && worktreeBase && environmentId ? (
+        <div className="flex min-w-0 items-center gap-3">
+          <Label htmlFor={baseBranchId}>{gt`Base branch`}</Label>
+          <div className="min-w-0 flex-1">
+            <WorktreeBaseBranchPicker
+              key={projectKey}
+              id={baseBranchId}
+              environmentId={environmentId}
+              cwd={worktreeProject.workspaceRoot}
+              value={worktreeBase.branch ?? ""}
+              onValueChange={(branch) => setBaseOverride({ ...override, projectKey, branch })}
+              startFromOrigin={worktreeBase.startFromOrigin}
+              onStartFromOriginChange={(startFromOrigin) =>
+                setBaseOverride({ ...override, projectKey, startFromOrigin })
+              }
+              disabled={launching}
+            />
+          </div>
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <Select
           value={options.mergeTarget}
@@ -617,14 +651,7 @@ export function AsanaQuickRunCard({
           disabled={!canLaunch || launching}
           onClick={() => {
             if (!canLaunch) return;
-            void onOpenInDraft({
-              project: effectiveProject,
-              options,
-              envMode,
-              modelSelection: continuingExisting ? null : effectiveSelection,
-              runtimeMode: continuingExisting ? undefined : compatibleRuntimeMode,
-              continueThread: targetModeOverride === "new" ? null : matchedThread?.thread,
-            });
+            void onOpenInDraft(launchInput);
           }}
         >
           <SquarePenIcon className="size-3.5" />

@@ -58,6 +58,21 @@ import { toastManager } from "../ui/toast";
 
 export type AsanaQuickRunEnvMode = "worktree" | "local";
 
+export interface AsanaQuickRunInput {
+  readonly task: AsanaTaskSummary;
+  readonly project: EnvironmentProject | null;
+  readonly options: AsanaQuickRunOptions;
+  readonly envMode: AsanaQuickRunEnvMode;
+  readonly worktreeBase?: {
+    readonly branch: string | null;
+    readonly startFromOrigin: boolean;
+  };
+  readonly modelSelection?: ModelSelection | null | undefined;
+  readonly runtimeMode?: RuntimeMode | undefined;
+  /** Explicit matched thread to continue; pass `null` to force a new thread; omit to auto-resolve. */
+  readonly continueThread?: AsanaMatchableThread | null | undefined;
+}
+
 export const ASANA_OLDER_SETTLED_SEARCH_CUTOFF = IsoDateTime.make("9999-12-31T23:59:59.999Z");
 
 export interface AsanaOverviewThread extends AsanaMatchableThread {
@@ -197,16 +212,7 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     });
   };
 
-  const quickRun = async (input: {
-    readonly task: AsanaTaskSummary;
-    readonly project: EnvironmentProject | null;
-    readonly options: AsanaQuickRunOptions;
-    readonly envMode: AsanaQuickRunEnvMode;
-    readonly modelSelection?: ModelSelection | null | undefined;
-    readonly runtimeMode?: RuntimeMode | undefined;
-    /** Explicit matched thread to continue; pass `null` to force a new thread; omit to auto-resolve. */
-    readonly continueThread?: AsanaMatchableThread | null | undefined;
-  }): Promise<boolean> => {
+  const quickRun = async (input: AsanaQuickRunInput): Promise<boolean> => {
     if (environmentId === null) {
       toastManager.add({
         type: "error",
@@ -317,9 +323,10 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     const runtimeMode = input.runtimeMode ?? projectSettings.settings.defaultRuntimeMode;
     const baseBranch =
       input.envMode === "worktree"
-        ? resolveDefaultWorktreeBaseBranch(
+        ? (input.worktreeBase?.branch ??
+          resolveDefaultWorktreeBaseBranch(
             await readInitialBranchRefs(environmentId, input.project.workspaceRoot),
-          )
+          ))
         : null;
     const title = asanaThreadTitle(input.task);
     const prompt = buildAsanaQuickRunPrompt({
@@ -358,7 +365,9 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
                 prepareWorktree: {
                   projectCwd: input.project.workspaceRoot,
                   ...(baseBranch === null ? {} : { baseBranch }),
-                  startFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
+                  startFromOrigin:
+                    input.worktreeBase?.startFromOrigin ??
+                    projectSettings.settings.newWorktreesStartFromOrigin,
                 },
                 runSetupScript: true,
               }
@@ -401,15 +410,7 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     return true;
   };
 
-  const openInDraft = async (input: {
-    readonly task: AsanaTaskSummary;
-    readonly project: EnvironmentProject | null;
-    readonly options: AsanaQuickRunOptions;
-    readonly envMode: AsanaQuickRunEnvMode;
-    readonly modelSelection?: ModelSelection | null | undefined;
-    readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread?: AsanaMatchableThread | null | undefined;
-  }) => {
+  const openInDraft = async (input: AsanaQuickRunInput) => {
     const existingThread =
       input.continueThread !== undefined
         ? input.continueThread
@@ -439,6 +440,10 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
       scopeProjectRef(input.project.environmentId, input.project.id),
       {
         envMode: input.envMode,
+        worktreePath: null,
+        ...(input.envMode === "worktree" && input.worktreeBase
+          ? input.worktreeBase
+          : { branch: null }),
         prompt,
       },
     );

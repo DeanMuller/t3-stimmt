@@ -3,8 +3,6 @@ import {
   asanaTaskDisplayTitle,
   DEFAULT_ASANA_QUICK_RUN_OPTIONS,
   matchAsanaTaskProject,
-  type AsanaMatchableThread,
-  type AsanaQuickRunOptions,
   type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -13,7 +11,6 @@ import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
-  RuntimeMode,
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -37,7 +34,7 @@ import { WorkingDuration } from "../WorkingDuration";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
-import type { AsanaOverviewThread, AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
+import type { AsanaOverviewThread, AsanaQuickRunInput } from "./useAsanaQuickRun";
 
 function dueDateTextClassName(dueOn: string, todayIso: string): string {
   if (dueOn < todayIso) return "text-destructive";
@@ -64,24 +61,8 @@ interface AsanaTaskRowProps {
   readonly onSelect: (taskGid: string) => void;
   readonly onSaveMapping: (asanaProjectGid: string, projectId: ProjectId) => Promise<void>;
   readonly onOpenThread: (threadId: ThreadId) => Promise<void>;
-  readonly onQuickRun: (input: {
-    readonly task: AsanaTaskSummary;
-    readonly project: EnvironmentProject | null;
-    readonly options: AsanaQuickRunOptions;
-    readonly envMode: AsanaQuickRunEnvMode;
-    readonly modelSelection: ModelSelection | null;
-    readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread?: AsanaMatchableThread | null | undefined;
-  }) => Promise<boolean>;
-  readonly onOpenInDraft: (input: {
-    readonly task: AsanaTaskSummary;
-    readonly project: EnvironmentProject | null;
-    readonly options: AsanaQuickRunOptions;
-    readonly envMode: AsanaQuickRunEnvMode;
-    readonly modelSelection?: ModelSelection | null | undefined;
-    readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread?: AsanaMatchableThread | null | undefined;
-  }) => Promise<void>;
+  readonly onQuickRun: (input: AsanaQuickRunInput) => Promise<boolean>;
+  readonly onOpenInDraft: (input: AsanaQuickRunInput) => Promise<void>;
 }
 
 export function AsanaTaskRow({

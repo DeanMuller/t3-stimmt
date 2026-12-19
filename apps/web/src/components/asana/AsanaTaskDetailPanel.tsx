@@ -4,8 +4,6 @@ import {
   asanaTaskDisplayTitle,
   findMatchingAsanaThread,
   matchAsanaTaskProject,
-  type AsanaMatchableThread,
-  type AsanaQuickRunOptions,
   type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -17,7 +15,6 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type ProjectId,
-  type RuntimeMode,
   type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -53,7 +50,7 @@ import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
 import {
   ASANA_OLDER_SETTLED_SEARCH_CUTOFF,
   toAsanaMatchableThreadFromWire,
-  type AsanaQuickRunEnvMode,
+  type AsanaQuickRunInput,
 } from "./useAsanaQuickRun";
 
 interface AsanaTaskDetailPanelProps {
@@ -73,24 +70,8 @@ interface AsanaTaskDetailPanelProps {
   readonly onClose: () => void;
   readonly onSaveMapping: (asanaProjectGid: string, projectId: ProjectId) => Promise<void>;
   readonly onOpenThread: (threadId: ThreadId) => Promise<void>;
-  readonly onQuickRun: (input: {
-    readonly task: AsanaTaskSummary;
-    readonly project: EnvironmentProject | null;
-    readonly options: AsanaQuickRunOptions;
-    readonly envMode: AsanaQuickRunEnvMode;
-    readonly modelSelection: ModelSelection | null;
-    readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread?: AsanaMatchableThread | null | undefined;
-  }) => Promise<boolean>;
-  readonly onOpenInDraft: (input: {
-    readonly task: AsanaTaskSummary;
-    readonly project: EnvironmentProject | null;
-    readonly options: AsanaQuickRunOptions;
-    readonly envMode: AsanaQuickRunEnvMode;
-    readonly modelSelection?: ModelSelection | null | undefined;
-    readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread?: AsanaMatchableThread | null | undefined;
-  }) => Promise<void>;
+  readonly onQuickRun: (input: AsanaQuickRunInput) => Promise<boolean>;
+  readonly onOpenInDraft: (input: AsanaQuickRunInput) => Promise<void>;
 }
 
 export function AsanaTaskDetailPanel({
