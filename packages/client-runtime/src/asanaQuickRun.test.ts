@@ -81,38 +81,33 @@ describe("asanaQuickRun", () => {
     expect(kunstgrasMatch?.project.id).toBe("p-kg");
   });
 
-  it("builds prompts reflecting write response, post checkbox, and merge options", () => {
+  it("builds prompts reflecting write response and merge options", () => {
     const draftOnly = buildAsanaQuickRunPrompt({
       task: sampleTask,
       options: {
         writeAsanaResponse: true,
-        postAsanaResponse: false,
         mergeTarget: "staging",
       },
     });
     expect(draftOnly).toContain("Do NOT post it to Asana automatically");
     expect(draftOnly).toContain("merge them into the `staging` branch");
 
-    const postAndMaster = buildAsanaQuickRunPrompt({
+    const draftAndMaster = buildAsanaQuickRunPrompt({
       task: sampleTask,
       options: {
         writeAsanaResponse: true,
-        postAsanaResponse: true,
         mergeTarget: "master",
         extraInstructions: "Keep PR small.",
       },
     });
-    expect(postAndMaster).toContain(
-      "post it directly as a comment on Asana task GID 1219024157398226",
-    );
-    expect(postAndMaster).toContain("merge them into `master`");
-    expect(postAndMaster).toContain("Keep PR small.");
+    expect(draftAndMaster).toContain("Do NOT post it to Asana automatically");
+    expect(draftAndMaster).toContain("merge them into `master`");
+    expect(draftAndMaster).toContain("Keep PR small.");
 
     const continuation = buildAsanaQuickRunPrompt({
       task: sampleTask,
       options: {
         writeAsanaResponse: false,
-        postAsanaResponse: false,
         mergeTarget: "none",
       },
       mode: "continue",
@@ -125,7 +120,6 @@ describe("asanaQuickRun", () => {
       task: sampleTask,
       options: {
         writeAsanaResponse: true,
-        postAsanaResponse: true,
         mergeTarget: "staging",
       },
       mode: "continue",
@@ -150,7 +144,6 @@ describe("asanaQuickRun", () => {
       },
       options: {
         writeAsanaResponse: true,
-        postAsanaResponse: true,
         mergeTarget: "master",
         syncAsanaComments: true,
       },
@@ -164,14 +157,12 @@ describe("asanaQuickRun", () => {
     expect(
       hasAsanaFollowUpActions({
         writeAsanaResponse: false,
-        postAsanaResponse: false,
         mergeTarget: "none",
       }),
     ).toBe(false);
     expect(
       hasAsanaFollowUpActions({
         writeAsanaResponse: false,
-        postAsanaResponse: false,
         mergeTarget: "staging",
       }),
     ).toBe(true);

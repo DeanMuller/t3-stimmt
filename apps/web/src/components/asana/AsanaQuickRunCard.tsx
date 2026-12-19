@@ -134,15 +134,6 @@ export function AsanaQuickRunCard({
     setOptions((current) => ({
       ...current,
       writeAsanaResponse: checked,
-      postAsanaResponse: checked ? current.postAsanaResponse : false,
-    }));
-  };
-
-  const togglePostResponse = (checked: boolean) => {
-    setOptions((current) => ({
-      ...current,
-      writeAsanaResponse: checked ? true : current.writeAsanaResponse,
-      postAsanaResponse: checked,
     }));
   };
 
@@ -161,14 +152,8 @@ export function AsanaQuickRunCard({
       if (!hasFollowUpActions) {
         return gt`Open running thread`;
       }
-      if (options.postAsanaResponse && mergeLabel) {
-        return gt`Queue, post to Asana & merge to ${{ branch: mergeLabel }}`;
-      }
       if (options.writeAsanaResponse && mergeLabel) {
         return gt`Queue, draft response & merge to ${{ branch: mergeLabel }}`;
-      }
-      if (options.postAsanaResponse) {
-        return gt`Queue & post response to Asana`;
       }
       if (options.writeAsanaResponse) {
         return gt`Queue & draft Asana response`;
@@ -179,14 +164,8 @@ export function AsanaQuickRunCard({
       return gt`Queue follow-up`;
     }
     if (continuingExisting) {
-      if (options.postAsanaResponse && mergeLabel) {
-        return gt`Continue, post to Asana & merge to ${{ branch: mergeLabel }}`;
-      }
       if (options.writeAsanaResponse && mergeLabel) {
         return gt`Continue, draft response & merge to ${{ branch: mergeLabel }}`;
-      }
-      if (options.postAsanaResponse) {
-        return gt`Continue & post response to Asana`;
       }
       if (options.writeAsanaResponse) {
         return gt`Continue & draft Asana response`;
@@ -196,14 +175,8 @@ export function AsanaQuickRunCard({
       }
       return gt`Continue thread`;
     }
-    if (options.postAsanaResponse && mergeLabel) {
-      return gt`Run, post to Asana & merge to ${{ branch: mergeLabel }}`;
-    }
     if (options.writeAsanaResponse && mergeLabel) {
       return gt`Run, draft response & merge to ${{ branch: mergeLabel }}`;
-    }
-    if (options.postAsanaResponse) {
-      return gt`Run & post response to Asana`;
     }
     if (options.writeAsanaResponse) {
       return gt`Run & draft Asana response`;
@@ -215,7 +188,6 @@ export function AsanaQuickRunCard({
   })();
 
   const writeCheckboxId = `asana-write-${compact ? "compact" : "detail"}-${task.gid}`;
-  const postCheckboxId = `asana-post-${compact ? "compact" : "detail"}-${task.gid}`;
   const syncCommentsCheckboxId = `asana-sync-comments-${compact ? "compact" : "detail"}-${task.gid}`;
   const extraInputId = `asana-extra-${compact ? "compact" : "detail"}-${task.gid}`;
   const canLaunch = continuingExisting || effectiveProject !== null;
@@ -434,28 +406,6 @@ export function AsanaQuickRunCard({
               </Label>
               <p className="text-2xs leading-snug text-muted-foreground">
                 <T>Draft a status update summarizing the changes for this task.</T>
-              </p>
-            </div>
-          </div>
-
-          <div className="ml-6 flex items-start gap-2">
-            <span className="mt-0.5 flex shrink-0">
-              <Checkbox
-                id={postCheckboxId}
-                checked={options.postAsanaResponse}
-                onCheckedChange={(checked) => togglePostResponse(checked === true)}
-              />
-            </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <Label htmlFor={postCheckboxId}>
-                <T>Post response directly to Asana</T>
-              </Label>
-              <p className="text-2xs leading-snug text-muted-foreground">
-                {options.postAsanaResponse ? (
-                  <T>Agent posts the update directly as an Asana comment when done.</T>
-                ) : (
-                  <T>Leave unchecked to review the drafted reply in T3 before posting.</T>
-                )}
               </p>
             </div>
           </div>
