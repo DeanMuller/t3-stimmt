@@ -188,7 +188,6 @@ export function AsanaQuickRunCard({
   })();
 
   const writeCheckboxId = `asana-write-${compact ? "compact" : "detail"}-${task.gid}`;
-  const syncCommentsCheckboxId = `asana-sync-comments-${compact ? "compact" : "detail"}-${task.gid}`;
   const extraInputId = `asana-extra-${compact ? "compact" : "detail"}-${task.gid}`;
   const canLaunch = continuingExisting || effectiveProject !== null;
 
@@ -409,31 +408,6 @@ export function AsanaQuickRunCard({
               </p>
             </div>
           </div>
-
-          {continuingRunning ? (
-            <div className="flex items-start gap-2 border-t border-border/60 pt-2">
-              <span className="mt-0.5 flex shrink-0">
-                <Checkbox
-                  id={syncCommentsCheckboxId}
-                  checked={options.syncAsanaComments === true}
-                  onCheckedChange={(checked) =>
-                    setOptions((current) => ({ ...current, syncAsanaComments: checked === true }))
-                  }
-                />
-              </span>
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <Label htmlFor={syncCommentsCheckboxId}>
-                  <T>Sync latest Asana comments</T>
-                </Label>
-                <p className="text-2xs leading-snug text-muted-foreground">
-                  <T>
-                    Include recent Asana comments in the queued follow-up without repeating the full
-                    spec.
-                  </T>
-                </p>
-              </div>
-            </div>
-          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">

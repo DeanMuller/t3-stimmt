@@ -21,7 +21,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   IsoDateTime,
   isListedThreadLineage,
-  type AsanaTaskDetail,
   type AsanaTaskSummary,
   type EnvironmentId,
   type ModelSelection,
@@ -50,7 +49,6 @@ import {
   resolveProjectDefaultProviderModelSelection,
 } from "../../providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { asanaEnvironment } from "../../state/asana";
 import { readThreadShells } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -248,7 +246,6 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
 
   const quickRun = async (input: {
     readonly task: AsanaTaskSummary;
-    readonly detail?: AsanaTaskDetail | null | undefined;
     readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
@@ -282,22 +279,6 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
         return true;
       }
 
-      let resolvedDetail = input.detail ?? null;
-      const wantsFreshDetail = !existingThread.running || input.options.syncAsanaComments === true;
-      if (resolvedDetail === null && wantsFreshDetail) {
-        const fetched = await executeAtomQuery(
-          appAtomRegistry,
-          asanaEnvironment.taskDetail({
-            environmentId,
-            input: { taskGid: input.task.gid },
-          }),
-          { reportFailure: false },
-        );
-        if (fetched._tag === "Success") {
-          resolvedDetail = fetched.value;
-        }
-      }
-
       const threadProjectSettings = resolveProjectSettings(
         serverSettings,
         existingThread.projectId,
@@ -305,7 +286,6 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
       );
       const prompt = buildAsanaQuickRunPrompt({
         task: input.task,
-        detail: resolvedDetail,
         options: input.options,
         mode: existingThread.running ? "running_followup" : "continue",
       });
@@ -384,7 +364,6 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     const title = asanaThreadTitle(input.task);
     const prompt = buildAsanaQuickRunPrompt({
       task: input.task,
-      detail: input.detail,
       options: input.options,
     });
     const threadId = newThreadId();
@@ -449,7 +428,6 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
 
   const openInDraft = async (input: {
     readonly task: AsanaTaskSummary;
-    readonly detail?: AsanaTaskDetail | null | undefined;
     readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
@@ -464,7 +442,6 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
       const threadRef = scopeThreadRef(environmentId, existingThread.id);
       const prompt = buildAsanaQuickRunPrompt({
         task: input.task,
-        detail: input.detail,
         options: input.options,
         mode: existingThread.running ? "running_followup" : "continue",
       });
@@ -479,7 +456,6 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     if (input.project === null) return;
     const prompt = buildAsanaQuickRunPrompt({
       task: input.task,
-      detail: input.detail,
       options: input.options,
     });
     await handleNewThread(scopeProjectRef(input.project.environmentId, input.project.id), {

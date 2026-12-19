@@ -11,7 +11,6 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isListedThreadLineage,
-  type AsanaTaskDetail,
   type AsanaTaskSummary,
   type EnvironmentId,
   type ModelSelection,
@@ -67,7 +66,6 @@ interface AsanaTaskDetailPanelProps {
   readonly onOpenThread: (threadId: ThreadId) => Promise<void>;
   readonly onQuickRun: (input: {
     readonly task: AsanaTaskSummary;
-    readonly detail: AsanaTaskDetail | null;
     readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
@@ -76,7 +74,6 @@ interface AsanaTaskDetailPanelProps {
   }) => Promise<boolean>;
   readonly onOpenInDraft: (input: {
     readonly task: AsanaTaskSummary;
-    readonly detail: AsanaTaskDetail | null;
     readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
@@ -252,10 +249,8 @@ export function AsanaTaskDetailPanel({
             savingMapping={savingMapping}
             onSaveMapping={onSaveMapping}
             onOpenThread={onOpenThread}
-            onQuickRun={(runInput) => onQuickRun({ task: activeTask, detail, ...runInput })}
-            onOpenInDraft={(draftInput) =>
-              onOpenInDraft({ task: activeTask, detail, ...draftInput })
-            }
+            onQuickRun={(runInput) => onQuickRun({ task: activeTask, ...runInput })}
+            onOpenInDraft={(draftInput) => onOpenInDraft({ task: activeTask, ...draftInput })}
           />
 
           <Separator />

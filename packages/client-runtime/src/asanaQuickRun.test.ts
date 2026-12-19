@@ -81,7 +81,16 @@ describe("asanaQuickRun", () => {
     expect(kunstgrasMatch?.project.id).toBe("p-kg");
   });
 
-  it("builds prompts reflecting write response and merge options", () => {
+  it("builds concise link-only prompts reflecting write response and merge options", () => {
+    const plain = buildAsanaQuickRunPrompt({
+      task: sampleTask,
+      options: {
+        writeAsanaResponse: false,
+        mergeTarget: "none",
+      },
+    });
+    expect(plain).toBe(`Work on this Asana task: ${sampleTask.permalinkUrl}`);
+
     const draftOnly = buildAsanaQuickRunPrompt({
       task: sampleTask,
       options: {
@@ -89,6 +98,9 @@ describe("asanaQuickRun", () => {
         mergeTarget: "staging",
       },
     });
+    expect(draftOnly).toContain(`Work on this Asana task: ${sampleTask.permalinkUrl}`);
+    expect(draftOnly).not.toContain("Due Date:");
+    expect(draftOnly).not.toContain("Asana Project(s):");
     expect(draftOnly).toContain("Do NOT post it to Asana automatically");
     expect(draftOnly).toContain("merge them into the `staging` branch");
 
@@ -102,7 +114,7 @@ describe("asanaQuickRun", () => {
     });
     expect(draftAndMaster).toContain("Do NOT post it to Asana automatically");
     expect(draftAndMaster).toContain("merge them into `master`");
-    expect(draftAndMaster).toContain("Keep PR small.");
+    expect(draftAndMaster).toContain("Additional instructions:\nKeep PR small.");
 
     const continuation = buildAsanaQuickRunPrompt({
       task: sampleTask,
@@ -112,9 +124,9 @@ describe("asanaQuickRun", () => {
       },
       mode: "continue",
     });
-    expect(continuation).toContain("Continue working on Asana task GW-1274 in this thread:");
-    expect(continuation).toContain("Build on the existing work in this thread");
-    expect(continuation).toContain("Latest Asana description");
+    expect(continuation).toBe(
+      `Continue working on this Asana task (check Asana for any new comments or updates first, and build on the existing work in this thread): ${sampleTask.permalinkUrl}`,
+    );
 
     const settledFinish = buildAsanaQuickRunPrompt({
       task: sampleTask,
@@ -124,34 +136,22 @@ describe("asanaQuickRun", () => {
       },
       mode: "continue",
     });
-    expect(settledFinish).toContain("Revisit Asana task GW-1274 in this thread");
+    expect(settledFinish).toContain(`Revisit this Asana task in this thread`);
+    expect(settledFinish).toContain(sampleTask.permalinkUrl);
     expect(settledFinish).toContain("merge them into the `staging` branch");
 
     const runningFollowUp = buildAsanaQuickRunPrompt({
       task: sampleTask,
-      detail: {
-        task: sampleTask,
-        subtasks: [],
-        comments: [
-          {
-            gid: "c1",
-            text: "Please double-check mobile spacing.",
-            createdAt: "2026-12-19T11:00:00.000Z",
-            authorName: "Sarah",
-            resourceSubtype: "comment_added",
-          },
-        ],
-      },
       options: {
         writeAsanaResponse: true,
         mergeTarget: "master",
-        syncAsanaComments: true,
       },
       mode: "running_followup",
     });
-    expect(runningFollowUp).toContain("Once your current work on Asana task GW-1274");
+    expect(runningFollowUp).toContain(
+      `Once your current work is finished and verified, complete these follow-up steps for ${sampleTask.permalinkUrl}:`,
+    );
     expect(runningFollowUp).not.toContain("Check mobile cart layout and fix spacing.");
-    expect(runningFollowUp).toContain("Please double-check mobile spacing.");
     expect(runningFollowUp).toContain("merge them into `master`");
 
     expect(
