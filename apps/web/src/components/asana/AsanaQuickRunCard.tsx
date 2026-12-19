@@ -378,10 +378,14 @@ export function AsanaQuickRunCard({
             )}
             <SelectValue>{effectiveProject?.title ?? gt`Choose project`}</SelectValue>
           </SelectTrigger>
-          <SelectPopup align="end" matchTriggerWidth={false} className="min-w-44">
+          <SelectPopup
+            align="end"
+            alignItemWithTrigger={false}
+            className="min-w-44 max-w-[min(22rem,calc(100vw-4rem))]"
+          >
             {projects.map((project) => (
               <SelectItem key={project.id} value={project.id}>
-                {project.title}
+                <span className="block truncate">{project.title}</span>
               </SelectItem>
             ))}
           </SelectPopup>
@@ -546,7 +550,7 @@ export function AsanaQuickRunCard({
                 )}
                 <SelectValue>{envMode === "worktree" ? gt`Worktree` : gt`Local`}</SelectValue>
               </SelectTrigger>
-              <SelectPopup align="end" matchTriggerWidth={false}>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
                 <SelectItem value="worktree">
                   <T>Worktree</T>
                 </SelectItem>
@@ -579,7 +583,7 @@ export function AsanaQuickRunCard({
               {options.mergeTarget === "none" ? gt`No merge` : options.mergeTarget}
             </SelectValue>
           </SelectTrigger>
-          <SelectPopup matchTriggerWidth={false} className="min-w-36">
+          <SelectPopup alignItemWithTrigger={false} matchTriggerWidth={false} className="min-w-36">
             <SelectItem value="none">
               <T>No merge</T>
             </SelectItem>
@@ -587,8 +591,7 @@ export function AsanaQuickRunCard({
             <SelectItem value="master">master</SelectItem>
           </SelectPopup>
         </Select>
-        <span aria-hidden className="h-4 w-px bg-border @max-[19rem]/run:hidden" />
-        <div className="ml-auto flex items-center gap-2 @min-[19rem]/run:ml-0">
+        <div className="ml-auto flex items-center gap-2">
           <SharedTooltipTrigger
             label={gt`Draft a reply in the T3 thread without posting it to Asana.`}
             render={<Label htmlFor={writeResponseId} className="cursor-pointer" />}

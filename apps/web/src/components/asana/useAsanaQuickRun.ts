@@ -48,10 +48,12 @@ import { resolveProjectDefaultProviderModelSelection } from "../../providerInsta
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShells } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { readInitialBranchRefs } from "../../state/queries";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { toastManager } from "../ui/toast";
 
 export type AsanaQuickRunEnvMode = "worktree" | "local";
@@ -313,6 +315,12 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
 
     const projectSettings = resolveProjectSettings(serverSettings, input.project.id, input.project);
     const runtimeMode = input.runtimeMode ?? projectSettings.settings.defaultRuntimeMode;
+    const baseBranch =
+      input.envMode === "worktree"
+        ? resolveDefaultWorktreeBaseBranch(
+            await readInitialBranchRefs(environmentId, input.project.workspaceRoot),
+          )
+        : null;
     const title = asanaThreadTitle(input.task);
     const prompt = buildAsanaQuickRunPrompt({
       task: input.task,
@@ -341,7 +349,7 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
             modelSelection: selection,
             runtimeMode,
             interactionMode: "default",
-            branch: null,
+            branch: baseBranch,
             worktreePath: null,
             createdAt,
           },
@@ -349,6 +357,7 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
             ? {
                 prepareWorktree: {
                   projectCwd: input.project.workspaceRoot,
+                  ...(baseBranch === null ? {} : { baseBranch }),
                   startFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
                 },
                 runSetupScript: true,
@@ -367,6 +376,20 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
         title: gt`Could not launch thread`,
         description:
           error instanceof Error ? error.message : gt`The server refused to start this thread.`,
+        actionProps:
+          input.envMode === "worktree" && baseBranch === null
+            ? {
+                children: gt`Open draft`,
+                onClick: () => {
+                  void openInDraft({
+                    ...input,
+                    continueThread: null,
+                    modelSelection: selection,
+                    runtimeMode,
+                  });
+                },
+              }
+            : undefined,
       });
       return false;
     }
