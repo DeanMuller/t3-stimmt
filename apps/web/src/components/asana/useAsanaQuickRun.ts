@@ -17,6 +17,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   DEFAULT_SERVER_SETTINGS,
   IsoDateTime,
   isListedThreadLineage,
@@ -26,9 +27,10 @@ import {
   type ModelSelection,
   type OrchestrationV2ThreadShell,
   type ProjectId,
-  type ProviderInstanceId,
+  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useNavigate } from "@tanstack/react-router";
@@ -38,8 +40,15 @@ import { useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { useMergedSettings } from "../../hooks/useSettings";
 import { newMessageId, newThreadId } from "../../lib/utils";
-import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
+import { providerModelKey } from "../../modelOrdering";
+import { getAppModelOptionsForInstance } from "../../modelSelection";
+import {
+  deriveProviderInstanceEntries,
+  isProviderInstancePickerReady,
+  resolveProjectDefaultProviderModelSelection,
+} from "../../providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { asanaEnvironment } from "../../state/asana";
 import { readThreadShells } from "../../state/entities";
@@ -62,6 +71,45 @@ export interface AsanaModelOption {
 
 export function encodeModelSelectionKey(selection: Pick<ModelSelection, "instanceId" | "model">) {
   return `${selection.instanceId}::${selection.model}`;
+}
+
+export function resolveFavoriteAsanaModels(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings: UnifiedSettings;
+}): ReadonlyArray<AsanaModelOption> {
+  const favorites = input.settings.favorites;
+  if (favorites.length === 0) return [];
+  const favoritesSet = new Set(
+    favorites.map((favorite) => providerModelKey(favorite.provider, favorite.model)),
+  );
+  const instanceEntries = deriveProviderInstanceEntries(input.providers);
+  const options: AsanaModelOption[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const entry of instanceEntries) {
+    if (!isProviderInstancePickerReady(entry)) continue;
+    for (const model of getAppModelOptionsForInstance(input.settings, entry)) {
+      if (entry.driverKind === "antigravity" && model.slug === ANTIGRAVITY_DEFAULT_MODEL) {
+        continue;
+      }
+      if (model.isUnavailable) continue;
+      if (!favoritesSet.has(providerModelKey(entry.instanceId, model.slug))) continue;
+      const selection: ModelSelection = {
+        instanceId: entry.instanceId,
+        model: model.slug,
+      };
+      const key = encodeModelSelectionKey(selection);
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      options.push({
+        key,
+        label: `${entry.displayName} / ${model.name}`,
+        selection,
+      });
+    }
+  }
+
+  return options;
 }
 
 export function toAsanaMatchableThread(shell: EnvironmentThreadShell): AsanaMatchableThread {
@@ -107,23 +155,13 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
 
   const serverConfig = environmentId === null ? undefined : serverConfigs.get(environmentId);
   const serverSettings = serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
+  const unifiedSettings = useMergedSettings(serverSettings);
   const providers = serverConfig?.providers ?? [];
 
-  const availableModels: ReadonlyArray<AsanaModelOption> = providers
-    .filter((provider) => provider.enabled)
-    .flatMap((provider) =>
-      provider.models.map((model) => {
-        const selection: ModelSelection = {
-          instanceId: provider.instanceId as ProviderInstanceId,
-          model: model.slug,
-        };
-        return {
-          key: encodeModelSelectionKey(selection),
-          label: `${provider.displayName ?? provider.driver} / ${model.name}`,
-          selection,
-        };
-      }),
-    );
+  const availableModels = resolveFavoriteAsanaModels({
+    providers,
+    settings: unifiedSettings,
+  });
 
   const resolveDefaultModelSelection = (
     project: EnvironmentProject | null,

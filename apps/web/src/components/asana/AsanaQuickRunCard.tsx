@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/asana-quick-run";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { AsanaTaskSummary, ModelSelection, ProjectId, ThreadId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -22,7 +23,7 @@ import { useState } from "react";
 
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -81,6 +82,7 @@ export function AsanaQuickRunCard({
   onOpenInDraft,
 }: AsanaQuickRunCardProps) {
   const gt = useGT();
+  const navigate = useNavigate();
   const matched = matchAsanaTaskProject(task, projects, projectMappings);
   const matchedThreadProject = matchedThread
     ? (projects.find((candidate) => candidate.id === matchedThread.thread.projectId) ?? null)
@@ -380,11 +382,11 @@ export function AsanaQuickRunCard({
               </ToggleGroup>
             </div>
 
-            {availableModels.length > 0 ? (
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-muted-foreground">
-                  <T>Model</T>
-                </span>
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">
+                <T>Model</T>
+              </span>
+              {availableModels.length > 0 ? (
                 <Select
                   value={selectedModelOption?.key ?? ""}
                   onValueChange={(value) => {
@@ -402,8 +404,15 @@ export function AsanaQuickRunCard({
                     ))}
                   </SelectPopup>
                 </Select>
-              </div>
-            ) : null}
+              ) : (
+                <p className="text-xs leading-snug text-muted-foreground">
+                  <T>No favorite models yet.</T>{" "}
+                  <InlineButton onClick={() => void navigate({ to: "/settings/providers" })}>
+                    <T>Star models in Settings</T>
+                  </InlineButton>
+                </p>
+              )}
+            </div>
           </div>
         </div>
       ) : null}
