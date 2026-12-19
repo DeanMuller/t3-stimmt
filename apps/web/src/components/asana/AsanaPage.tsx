@@ -742,13 +742,15 @@ export function AsanaPage() {
                               <Fragment key={task.gid}>
                                 {index > 0 ? <Separator /> : null}
                                 <AsanaTaskRow
+                                  environmentId={environmentId}
                                   task={task}
                                   todayIso={todayIso}
                                   selected={selectedTask?.gid === task.gid}
                                   projects={environmentProjects}
                                   projectMappings={projectMappings}
                                   matchedThread={matchedThreadForTask(task)}
-                                  availableModels={quickRun.availableModels}
+                                  providers={quickRun.providers}
+                                  settings={quickRun.settings}
                                   resolveDefaultModelSelection={
                                     quickRun.resolveDefaultModelSelection
                                   }
@@ -783,7 +785,8 @@ export function AsanaPage() {
             projects={environmentProjects}
             projectMappings={projectMappings}
             matchedThread={matchedThreadForTask(selectedTask)}
-            availableModels={quickRun.availableModels}
+            providers={quickRun.providers}
+            settings={quickRun.settings}
             resolveDefaultModelSelection={quickRun.resolveDefaultModelSelection}
             launching={quickRun.launchingTaskGid === selectedTask.gid}
             savingMapping={savingMapping}

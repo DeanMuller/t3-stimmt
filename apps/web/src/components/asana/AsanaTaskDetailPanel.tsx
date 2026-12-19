@@ -15,8 +15,11 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type ProjectId,
+  type RuntimeMode,
+  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { T, useGT, Var } from "gt-react";
 import {
   CalendarIcon,
@@ -45,7 +48,6 @@ import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
 import {
   ASANA_OLDER_SETTLED_SEARCH_CUTOFF,
   toAsanaMatchableThreadFromWire,
-  type AsanaModelOption,
   type AsanaQuickRunEnvMode,
 } from "./useAsanaQuickRun";
 
@@ -55,7 +57,8 @@ interface AsanaTaskDetailPanelProps {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
   readonly matchedThread: AsanaThreadMatch | null;
-  readonly availableModels: ReadonlyArray<AsanaModelOption>;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings: UnifiedSettings;
   readonly resolveDefaultModelSelection: (
     project: EnvironmentProject | null,
   ) => ModelSelection | null;
@@ -70,6 +73,7 @@ interface AsanaTaskDetailPanelProps {
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
     readonly modelSelection: ModelSelection | null;
+    readonly runtimeMode?: RuntimeMode | undefined;
     readonly continueThread: AsanaMatchableThread | null;
   }) => Promise<boolean>;
   readonly onOpenInDraft: (input: {
@@ -77,6 +81,8 @@ interface AsanaTaskDetailPanelProps {
     readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
+    readonly modelSelection?: ModelSelection | null | undefined;
+    readonly runtimeMode?: RuntimeMode | undefined;
     readonly continueThread: AsanaMatchableThread | null;
   }) => Promise<void>;
 }
@@ -87,7 +93,8 @@ export function AsanaTaskDetailPanel({
   projects,
   projectMappings,
   matchedThread,
-  availableModels,
+  providers,
+  settings,
   resolveDefaultModelSelection,
   launching,
   savingMapping,
@@ -239,11 +246,13 @@ export function AsanaTaskDetailPanel({
 
           <AsanaQuickRunCard
             key={activeTask.gid}
+            environmentId={environmentId}
             task={activeTask}
             projects={projects}
             projectMappings={projectMappings}
             matchedThread={effectiveMatchedThread}
-            availableModels={availableModels}
+            providers={providers}
+            settings={settings}
             resolveDefaultModelSelection={resolveDefaultModelSelection}
             launching={launching}
             savingMapping={savingMapping}

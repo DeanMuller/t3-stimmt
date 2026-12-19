@@ -8,9 +8,20 @@ import {
   type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { AsanaTaskSummary, ModelSelection, ProjectId, ThreadId } from "@t3tools/contracts";
+import type {
+  AsanaTaskSummary,
+  EnvironmentId,
+  ModelSelection,
+  ProjectId,
+  RuntimeMode,
+  ServerProvider,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   BookmarkCheckIcon,
@@ -21,7 +32,20 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { cn } from "~/lib/utils";
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import { providerInstanceEntriesFor } from "../../providerInstances";
+import { useManagedPolicy } from "../../state/managedPolicy";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "../chat/ComposerModelEffort";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import type { TraitsSelectionInput } from "../chat/TraitsPicker";
+import { resolveCompatibleRuntimeMode, resolveRuntimeModeOptions } from "../chat/runtimeModeConfig";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -29,20 +53,18 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
-import {
-  encodeModelSelectionKey,
-  type AsanaModelOption,
-  type AsanaQuickRunEnvMode,
-} from "./useAsanaQuickRun";
+import type { AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
 
 type LaunchTargetMode = "continue" | "new";
 
 interface AsanaQuickRunCardProps {
+  readonly environmentId: EnvironmentId | null;
   readonly task: AsanaTaskSummary;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
   readonly matchedThread?: AsanaThreadMatch | null | undefined;
-  readonly availableModels: ReadonlyArray<AsanaModelOption>;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings: UnifiedSettings;
   readonly resolveDefaultModelSelection: (
     project: EnvironmentProject | null,
   ) => ModelSelection | null;
@@ -56,22 +78,27 @@ interface AsanaQuickRunCardProps {
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
     readonly modelSelection: ModelSelection | null;
+    readonly runtimeMode?: RuntimeMode | undefined;
     readonly continueThread: AsanaMatchableThread | null;
   }) => Promise<boolean>;
   readonly onOpenInDraft: (input: {
     readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
+    readonly modelSelection?: ModelSelection | null | undefined;
+    readonly runtimeMode?: RuntimeMode | undefined;
     readonly continueThread: AsanaMatchableThread | null;
   }) => Promise<void>;
 }
 
 export function AsanaQuickRunCard({
+  environmentId,
   task,
   projects,
   projectMappings,
   matchedThread = null,
-  availableModels,
+  providers,
+  settings,
   resolveDefaultModelSelection,
   launching,
   savingMapping,
@@ -82,7 +109,9 @@ export function AsanaQuickRunCard({
   onOpenInDraft,
 }: AsanaQuickRunCardProps) {
   const gt = useGT();
+  const messages = useMessages();
   const navigate = useNavigate();
+  const managedPolicy = useManagedPolicy(environmentId);
   const matched = matchAsanaTaskProject(task, projects, projectMappings);
   const matchedThreadProject = matchedThread
     ? (projects.find((candidate) => candidate.id === matchedThread.thread.projectId) ?? null)
@@ -90,7 +119,8 @@ export function AsanaQuickRunCard({
   const [targetModeOverride, setTargetModeOverride] = useState<LaunchTargetMode | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
   const [envMode, setEnvMode] = useState<AsanaQuickRunEnvMode>("worktree");
-  const [modelKeyOverride, setModelKeyOverride] = useState<string | null>(null);
+  const [modelSelectionOverride, setModelSelectionOverride] = useState<ModelSelection | null>(null);
+  const [runtimeModeOverride, setRuntimeModeOverride] = useState<RuntimeMode | null>(null);
   const [options, setOptions] = useState<AsanaQuickRunOptions>(DEFAULT_ASANA_QUICK_RUN_OPTIONS);
   const [showExtraInstructions, setShowExtraInstructions] = useState(false);
 
@@ -109,15 +139,59 @@ export function AsanaQuickRunCard({
     null;
 
   const defaultSelection = resolveDefaultModelSelection(effectiveProject);
-  const selectedModelOption =
-    (modelKeyOverride !== null
-      ? availableModels.find((option) => option.key === modelKeyOverride)
-      : undefined) ??
-    (defaultSelection !== null
-      ? availableModels.find((option) => option.key === encodeModelSelectionKey(defaultSelection))
-      : undefined) ??
-    availableModels[0] ??
-    null;
+  const effectiveSelection = modelSelectionOverride ?? defaultSelection;
+  const instanceEntries = providerInstanceEntriesFor(
+    providers,
+    settings,
+    effectiveProject?.id ?? null,
+  );
+  const modelOptionsByInstance = getCustomModelOptionsByInstance(
+    settings,
+    providers,
+    effectiveSelection?.instanceId,
+    effectiveSelection?.model,
+  );
+  const activeEntry = effectiveSelection
+    ? (instanceEntries.find((entry) => entry.instanceId === effectiveSelection.instanceId) ?? null)
+    : null;
+
+  const traitsInput: TraitsSelectionInput | null =
+    effectiveSelection && activeEntry
+      ? {
+          provider: activeEntry.driverKind,
+          instanceId: activeEntry.instanceId,
+          models: activeEntry.models,
+          model: effectiveSelection.model,
+          modelOptions: effectiveSelection.options ?? [],
+          allowPromptInjectedEffort: false,
+          onModelOptionsChange: (nextOptions) => {
+            setModelSelectionOverride(
+              createModelSelection(
+                effectiveSelection.instanceId,
+                effectiveSelection.model,
+                nextOptions,
+              ),
+            );
+          },
+        }
+      : null;
+
+  const effort = describeComposerEffort(traitsInput, settings.effortDisplay, "sm", messages);
+  const defaultRuntimeMode = resolveProjectSettings(
+    settings,
+    effectiveProject?.id ?? null,
+    effectiveProject ?? undefined,
+  ).settings.defaultRuntimeMode;
+  const { modes: compatibleRuntimeModes, mode: compatibleRuntimeMode } =
+    resolveCompatibleRuntimeMode(
+      runtimeModeOverride ?? defaultRuntimeMode,
+      activeEntry?.snapshot.supportedRuntimeModes,
+    );
+  const compatibleRuntimeModeOptions = resolveRuntimeModeOptions(
+    compatibleRuntimeModes,
+    managedPolicy,
+    messages,
+  );
 
   const primaryAsanaProject = task.projects[0] ?? null;
   const savedMappingForProject = primaryAsanaProject
@@ -332,8 +406,8 @@ export function AsanaQuickRunCard({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-muted-foreground">
                 <T>Workspace</T>
               </span>
@@ -357,29 +431,54 @@ export function AsanaQuickRunCard({
               <span className="text-xs font-medium text-muted-foreground">
                 <T>Model</T>
               </span>
-              {availableModels.length > 0 ? (
-                <Select
-                  value={selectedModelOption?.key ?? ""}
-                  onValueChange={(value) => {
-                    if (value) setModelKeyOverride(value);
+              {effectiveSelection !== null && instanceEntries.length > 0 ? (
+                <ProviderModelPicker
+                  environmentId={environmentId}
+                  workspaceCwd={effectiveProject?.workspaceRoot ?? null}
+                  activeInstanceId={effectiveSelection.instanceId}
+                  model={effectiveSelection.model}
+                  lockedProvider={null}
+                  instanceEntries={instanceEntries}
+                  modelOptionsByInstance={modelOptionsByInstance}
+                  size="sm"
+                  isComposerOwned={false}
+                  popupAlign="end"
+                  triggerAriaLabel={gt`Model for quick run`}
+                  triggerClassName={cn(
+                    "group/model-trigger w-full",
+                    SETTINGS_PICKER_TRIGGER_CLASSNAME,
+                  )}
+                  triggerSuffix={effort.suffix}
+                  triggerDetail={effort.detail}
+                  effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+                  footer={
+                    <ComposerPickerFooter
+                      traits={traitsInput}
+                      runtimeMode={compatibleRuntimeMode}
+                      runtimeModeOptions={compatibleRuntimeModeOptions}
+                      onRuntimeModeChange={setRuntimeModeOverride}
+                    />
+                  }
+                  onOpenProviderSetup={(instanceId) => {
+                    void navigate({
+                      to: "/settings/providers",
+                      search: environmentId ? { environmentId, instanceId } : { instanceId },
+                    });
                   }}
-                >
-                  <SelectTrigger aria-label={gt`Model for quick run`} size="sm" className="w-full">
-                    <SelectValue>{selectedModelOption?.label ?? gt`Default model`}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {availableModels.map((option) => (
-                      <SelectItem key={option.key} value={option.key}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
+                  onAddProvider={() => {
+                    void navigate({ to: "/settings/providers" });
+                  }}
+                  onInstanceModelChange={(instanceId, model) => {
+                    setModelSelectionOverride(
+                      pickModelSelection(effectiveSelection, instanceId, model),
+                    );
+                  }}
+                />
               ) : (
                 <p className="text-xs leading-snug text-muted-foreground">
-                  <T>No favorite models yet.</T>{" "}
+                  <T>No providers available.</T>{" "}
                   <InlineButton onClick={() => void navigate({ to: "/settings/providers" })}>
-                    <T>Star models in Settings</T>
+                    <T>Configure in Settings</T>
                   </InlineButton>
                 </p>
               )}
@@ -469,9 +568,8 @@ export function AsanaQuickRunCard({
               project: effectiveProject,
               options,
               envMode,
-              modelSelection: continuingExisting
-                ? null
-                : (selectedModelOption?.selection ?? defaultSelection),
+              modelSelection: continuingExisting ? null : effectiveSelection,
+              runtimeMode: continuingExisting ? undefined : compatibleRuntimeMode,
               continueThread: continuingExisting && matchedThread ? matchedThread.thread : null,
             });
           }}
@@ -496,6 +594,8 @@ export function AsanaQuickRunCard({
               project: effectiveProject,
               options,
               envMode,
+              modelSelection: continuingExisting ? null : effectiveSelection,
+              runtimeMode: continuingExisting ? undefined : compatibleRuntimeMode,
               continueThread: continuingExisting && matchedThread ? matchedThread.thread : null,
             });
           }}

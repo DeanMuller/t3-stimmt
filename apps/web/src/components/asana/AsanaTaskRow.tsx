@@ -8,7 +8,16 @@ import {
   type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { AsanaTaskSummary, ModelSelection, ProjectId, ThreadId } from "@t3tools/contracts";
+import type {
+  AsanaTaskSummary,
+  EnvironmentId,
+  ModelSelection,
+  ProjectId,
+  RuntimeMode,
+  ServerProvider,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { T, useGT, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -29,7 +38,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
-import type { AsanaModelOption, AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
+import type { AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
 
 function dueBadgeVariant(dueOn: string, todayIso: string): "error" | "warning" | "secondary" {
   if (dueOn < todayIso) return "error";
@@ -38,13 +47,15 @@ function dueBadgeVariant(dueOn: string, todayIso: string): "error" | "warning" |
 }
 
 interface AsanaTaskRowProps {
+  readonly environmentId: EnvironmentId | null;
   readonly task: AsanaTaskSummary;
   readonly todayIso: string;
   readonly selected: boolean;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
   readonly matchedThread: AsanaThreadMatch | null;
-  readonly availableModels: ReadonlyArray<AsanaModelOption>;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings: UnifiedSettings;
   readonly resolveDefaultModelSelection: (
     project: EnvironmentProject | null,
   ) => ModelSelection | null;
@@ -59,6 +70,7 @@ interface AsanaTaskRowProps {
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
     readonly modelSelection: ModelSelection | null;
+    readonly runtimeMode?: RuntimeMode | undefined;
     readonly continueThread?: AsanaMatchableThread | null | undefined;
   }) => Promise<boolean>;
   readonly onOpenInDraft: (input: {
@@ -66,18 +78,22 @@ interface AsanaTaskRowProps {
     readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
+    readonly modelSelection?: ModelSelection | null | undefined;
+    readonly runtimeMode?: RuntimeMode | undefined;
     readonly continueThread?: AsanaMatchableThread | null | undefined;
   }) => Promise<void>;
 }
 
 export function AsanaTaskRow({
+  environmentId,
   task,
   todayIso,
   selected,
   projects,
   projectMappings,
   matchedThread,
-  availableModels,
+  providers,
+  settings,
   resolveDefaultModelSelection,
   launching,
   savingMapping,
@@ -264,11 +280,13 @@ export function AsanaTaskRow({
           <PopoverPopup align="end" width="lg" padding="default">
             <AsanaQuickRunCard
               compact
+              environmentId={environmentId}
               task={task}
               projects={projects}
               projectMappings={projectMappings}
               matchedThread={matchedThread}
-              availableModels={availableModels}
+              providers={providers}
+              settings={settings}
               resolveDefaultModelSelection={resolveDefaultModelSelection}
               launching={launching}
               savingMapping={savingMapping}
