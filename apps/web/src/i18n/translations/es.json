@@ -21408,6 +21408,12 @@
   "622a159ad0eabdcb": "Running",
   "946196e49bad6204": "Settled",
   "2543655df54b5176": "Active",
+  "df32299058280f54": "La rama base guardada no está disponible",
+  "657af811930ac43b": [
+    "No se encontró la rama «",
+    ["branch"],
+    "». Comprueba la rama base y vuelve a intentarlo."
+  ],
   "467875da50db85b7": "hilo nuevo proyecto proveedor esfuerzo de razonamiento",
   "7faaa0f1c83fec5b": "alternativo agente proveedor sin uso hilos nuevos",
   "6d8e3d01a4c7a48f": "hilo nuevo modo de ejecución predeterminado supervisado aprobaciones aceptar ediciones automáticamente acceso total",

@@ -21493,6 +21493,12 @@
   "622a159ad0eabdcb": "Running",
   "946196e49bad6204": "Settled",
   "2543655df54b5176": "Active",
+  "df32299058280f54": "Gespeicherter Basisbranch nicht verfügbar",
+  "657af811930ac43b": [
+    "Branch „",
+    ["branch"],
+    "“ wurde nicht gefunden. Prüfe den Basisbranch und versuche es erneut."
+  ],
   "467875da50db85b7": "neuer thread projekt anbieter reasoning aufwand",
   "7faaa0f1c83fec5b": "ausweich agent anbieter nutzung aufgebraucht neue threads",
   "6d8e3d01a4c7a48f": "neuer thread standard laufzeitmodus beaufsichtigt genehmigungen änderungen automatisch annehmen vollzugriff",

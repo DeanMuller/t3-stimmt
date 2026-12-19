@@ -33,6 +33,7 @@ import {
   MonitorIcon,
   PlayIcon,
   SquarePenIcon,
+  Undo2Icon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -61,6 +62,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { AsanaThreadLink } from "./AsanaThreadLink";
+import { useAsanaBasePreference } from "./asanaWorktreeBase";
 import type { AsanaQuickRunEnvMode, AsanaQuickRunInput } from "./useAsanaQuickRun";
 
 type LaunchTargetMode = "continue" | "new";
@@ -113,11 +115,6 @@ export function AsanaQuickRunCard({
   const [targetModeOverride, setTargetModeOverride] = useState<LaunchTargetMode | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
   const [envMode, setEnvMode] = useState<AsanaQuickRunEnvMode>("worktree");
-  const [baseOverride, setBaseOverride] = useState<{
-    projectKey: string;
-    branch?: string;
-    startFromOrigin?: boolean;
-  } | null>(null);
   const [modelSelectionOverride, setModelSelectionOverride] = useState<ModelSelection | null>(null);
   const [runtimeModeOverride, setRuntimeModeOverride] = useState<RuntimeMode | null>(null);
   const [options, setOptions] = useState<AsanaQuickRunOptions>(DEFAULT_ASANA_QUICK_RUN_OPTIONS);
@@ -183,7 +180,7 @@ export function AsanaQuickRunCard({
   ).settings;
   const worktreeProject = !continuingExisting && envMode === "worktree" ? effectiveProject : null;
   const projectKey = `${environmentId}:${effectiveProject?.id}`;
-  const override = baseOverride?.projectKey === projectKey ? baseOverride : null;
+  const [override, setBaseOverride] = useAsanaBasePreference(worktreeProject);
   const baseRefs = usePaginatedBranches({
     environmentId,
     cwd: worktreeProject?.workspaceRoot ?? null,
@@ -368,7 +365,6 @@ export function AsanaQuickRunCard({
           onValueChange={(value) => {
             if (!value || value === effectiveProject?.id) return;
             setSelectedProjectId(value as ProjectId);
-            setBaseOverride(null);
           }}
         >
           <SelectTrigger
@@ -586,14 +582,30 @@ export function AsanaQuickRunCard({
               environmentId={environmentId}
               cwd={worktreeProject.workspaceRoot}
               value={worktreeBase.branch ?? ""}
-              onValueChange={(branch) => setBaseOverride({ ...override, projectKey, branch })}
+              onValueChange={(branch) => setBaseOverride((current) => ({ ...current, branch }))}
               startFromOrigin={worktreeBase.startFromOrigin}
               onStartFromOriginChange={(startFromOrigin) =>
-                setBaseOverride({ ...override, projectKey, startFromOrigin })
+                setBaseOverride((current) => ({ ...current, startFromOrigin }))
               }
               disabled={launching}
             />
           </div>
+          {override ? (
+            <SharedTooltipTrigger
+              label={gt`Reset to default`}
+              render={
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  aria-label={gt`Reset to default`}
+                  disabled={launching}
+                  onClick={() => setBaseOverride(null)}
+                />
+              }
+            >
+              <Undo2Icon aria-hidden className="size-3.5" />
+            </SharedTooltipTrigger>
+          ) : null}
         </div>
       ) : null}
 

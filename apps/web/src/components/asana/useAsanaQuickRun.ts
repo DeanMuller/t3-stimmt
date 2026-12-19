@@ -55,6 +55,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { toastManager } from "../ui/toast";
+import { resolveAsanaWorktreeBase, type AsanaWorktreeBase } from "./asanaWorktreeBase";
 
 export type AsanaQuickRunEnvMode = "worktree" | "local";
 
@@ -63,10 +64,7 @@ export interface AsanaQuickRunInput {
   readonly project: EnvironmentProject | null;
   readonly options: AsanaQuickRunOptions;
   readonly envMode: AsanaQuickRunEnvMode;
-  readonly worktreeBase?: {
-    readonly branch: string | null;
-    readonly startFromOrigin: boolean;
-  };
+  readonly worktreeBase?: AsanaWorktreeBase;
   readonly modelSelection?: ModelSelection | null | undefined;
   readonly runtimeMode?: RuntimeMode | undefined;
   /** Explicit matched thread to continue; pass `null` to force a new thread; omit to auto-resolve. */
@@ -212,6 +210,20 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     });
   };
 
+  const prepareBase = async (project: EnvironmentProject, input: AsanaQuickRunInput) => {
+    if (input.envMode === "local") return { branch: null, startFromOrigin: false };
+    const base = await resolveAsanaWorktreeBase(project, input.worktreeBase);
+    if ("missingBranch" in base) {
+      toastManager.add({
+        type: "error",
+        title: gt`Saved base branch unavailable`,
+        description: gt`Could not find ${{ branch: base.missingBranch }}. Check the base branch and try again.`,
+      });
+      return null;
+    }
+    return base;
+  };
+
   const quickRun = async (input: AsanaQuickRunInput): Promise<boolean> => {
     if (environmentId === null) {
       toastManager.add({
@@ -319,11 +331,16 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
       return false;
     }
 
+    const base = await prepareBase(input.project, input);
+    if (!base) {
+      setLaunchingTaskGid(null);
+      return false;
+    }
     const projectSettings = resolveProjectSettings(serverSettings, input.project.id, input.project);
     const runtimeMode = input.runtimeMode ?? projectSettings.settings.defaultRuntimeMode;
     const baseBranch =
       input.envMode === "worktree"
-        ? (input.worktreeBase?.branch ??
+        ? (base.branch ??
           resolveDefaultWorktreeBaseBranch(
             await readInitialBranchRefs(environmentId, input.project.workspaceRoot),
           ))
@@ -366,8 +383,7 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
                   projectCwd: input.project.workspaceRoot,
                   ...(baseBranch === null ? {} : { baseBranch }),
                   startFromOrigin:
-                    input.worktreeBase?.startFromOrigin ??
-                    projectSettings.settings.newWorktreesStartFromOrigin,
+                    base.startFromOrigin ?? projectSettings.settings.newWorktreesStartFromOrigin,
                 },
                 runSetupScript: true,
               }
@@ -432,6 +448,8 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     }
 
     if (input.project === null) return;
+    const base = await prepareBase(input.project, input);
+    if (!base) return;
     const prompt = buildAsanaQuickRunPrompt({
       task: input.task,
       options: input.options,
@@ -441,9 +459,7 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
       {
         envMode: input.envMode,
         worktreePath: null,
-        ...(input.envMode === "worktree" && input.worktreeBase
-          ? input.worktreeBase
-          : { branch: null }),
+        ...base,
         prompt,
       },
     );
