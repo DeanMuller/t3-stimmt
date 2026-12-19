@@ -11,8 +11,15 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import { T, useGT, useLocale } from "gt-react";
-import { ArrowDownUpIcon, ChevronDownIcon, InboxIcon, SearchIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  ArrowDownUpIcon,
+  ChevronDownIcon,
+  InboxIcon,
+  PanelLeftOpenIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
+import { useEffect } from "react";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { asanaEnvironment } from "~/state/asana";
@@ -34,9 +41,16 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { AsanaProjectIcon, AsanaStatus } from "./AsanaLabels";
+import { AsanaPane, useAsanaPaneWidths } from "./AsanaPane";
 import { AsanaProjectList, type ProjectEntry } from "./AsanaProjectList";
-import { AsanaTaskDetailPanel, type AsanaTaskDraft } from "./AsanaTaskDetailPanel";
+import { AsanaTaskDetailPanel } from "./AsanaTaskDetailPanel";
 import { AsanaTaskRow } from "./AsanaTaskRow";
+import {
+  useAsanaLayout,
+  useAsanaScroll,
+  useAsanaSession,
+  useAsanaTaskList,
+} from "./asanaViewState";
 import { toAsanaMatchableThread, useAsanaQuickRun } from "./useAsanaQuickRun";
 
 type GroupByMode = "status" | "section" | "project" | "due";
@@ -167,7 +181,11 @@ export function AsanaOverview({
     )
     .map(toAsanaMatchableThread);
   const projectMappings = connection.projectMappings;
-  const [projectGid, setProjectGid] = useState<string | null>(null);
+  const scope = `${environmentId}:${connection.user?.gid}:${connection.selectedWorkspaceGid}`;
+  const { layout, updateLayout } = useAsanaLayout(scope);
+  const { projectGid, projectsHidden, pane } = layout;
+  const { session, updateSession } = useAsanaSession(scope);
+  const { search, workingOnly, drafts } = session;
   // Quick Run maps the first project. A task in multiple projects should prefer the open one.
   const allTasks = tasks.map((task) => {
     const projects = projectsFor(task);
@@ -190,25 +208,18 @@ export function AsanaOverview({
     }),
   );
 
-  const [search, setSearch] = useState("");
-  const [workingOnly, setWorkingOnly] = useState(false);
-  const [groupBy, setGroupBy] = useState<GroupByMode>("project");
-  const [sortPreference, setSortBy] = useState<SortMode>("project");
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const [pane, setPane] = useState<"projects" | "tasks" | "details">("tasks");
-  const [expanded, setExpanded] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, AsanaTaskDraft>>({});
-  const listRef = useRef<HTMLDivElement>(null);
-
   const working = new Set(
     allTasks.filter((task) => matches.get(task.gid)?.thread.working).map((task) => task.gid),
   );
   const projects = listProjects(allTasks, working);
   const project = projects.find((item) => item.gid === projectGid);
   const selectedProjectId = project?.gid ?? null;
-  const sortBy = project && sortPreference === "project" ? "due" : sortPreference;
+  const { list, updateList, key: listKey } = useAsanaTaskList(scope, selectedProjectId);
+  const { taskGid, groupBy, sortBy } = list;
   const debouncedSearch = useDebouncedValue(search, 180);
   const query = search ? debouncedSearch.trim().toLowerCase() : "";
+  const filtering = workingOnly || query.length > 0;
+  const collapsed = filtering ? session.filteredCollapsed : list.collapsed;
   const matching = allTasks.filter((task) => {
     if (project && !task.projects.some((item) => item.gid === project.gid)) return false;
     return (
@@ -232,14 +243,30 @@ export function AsanaOverview({
   const filtered = sortTasks(workingOnly ? workingTasks : matching, sortBy);
   const groups = groupTasks(filtered, groupBy, selectedProjectId);
   const ordered = groups.flatMap((group) => group.items);
-  const [selectedGid, setSelectedGid] = useState<string | null>(ordered[0]?.gid ?? null);
   const index = Math.max(
     0,
-    ordered.findIndex((task) => task.gid === selectedGid),
+    ordered.findIndex((task) => task.gid === taskGid),
   );
-  const selected = selectedGid === null ? null : (ordered[index] ?? null);
-  const focused = expanded && selected !== null;
+  const selected = layout.detail === "closed" ? null : (ordered[index] ?? null);
+  const focused = layout.detail === "expanded" && selected !== null;
+  const {
+    rowRef,
+    projects: projectsSize,
+    detail: detailSize,
+  } = useAsanaPaneWidths(scope, !projectsHidden, selected !== null);
+  const listRef = useAsanaScroll(
+    filtering ? listKey + ":filtered" : listKey,
+    true,
+    selected?.gid ?? null,
+  );
   const activePane = pane === "details" && !selected ? "tasks" : pane;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture the initial task in local storage so a live reorder cannot replace the open task
+  useEffect(() => {
+    if (!filtering && selected && taskGid === null) {
+      updateList({ taskGid: selected.gid });
+    }
+  }, [filtering, selected, taskGid, updateList]);
 
   const detailQuery = useEnvironmentQuery(
     selected
@@ -264,44 +291,30 @@ export function AsanaOverview({
     onOpenInDraft: quickRun.openInDraft,
   };
 
-  const clearFilters = () => {
-    setSearch("");
-    setWorkingOnly(false);
-    setCollapsed(new Set());
+  const setFilters = (patch: { search?: string; workingOnly?: boolean }) =>
+    updateSession({ ...patch, filteredCollapsed: [] });
+  const clearFilters = () => setFilters({ search: "", workingOnly: false });
+  const setCollapsed = (keys: readonly string[]) => {
+    if (filtering) updateSession({ filteredCollapsed: keys });
+    else updateList({ collapsed: keys });
   };
 
   const selectProject = (gid: string | null) => {
-    setPane("tasks");
-    setExpanded(false);
-    if (gid === selectedProjectId) return;
-    clearFilters();
-    setProjectGid(gid);
-    const mode = gid ? "status" : "project";
-    setGroupBy(mode);
-    const sort = gid && sortPreference === "project" ? "due" : sortPreference;
-    const tasks = gid
-      ? allTasks.filter((task) => task.projects.some((p) => p.gid === gid))
-      : allTasks;
-    const first = groupTasks(sortTasks(tasks, sort), mode, gid)[0]?.items[0];
-    setSelectedGid(first?.gid ?? null);
+    if (gid !== selectedProjectId) clearFilters();
+    updateLayout({
+      projectGid: gid,
+      pane: "tasks",
+      detail: layout.detail === "closed" ? "closed" : "open",
+    });
   };
   const selectTask = (gid: string) => {
-    setSelectedGid(gid);
-    setPane("details");
-    if (collapsed.size) {
-      const group = groups.find((bucket) => bucket.items.some((task) => task.gid === gid));
-      if (group) {
-        const open = new Set(collapsed);
-        open.delete(group.key);
-        setCollapsed(open);
-      }
+    const group = groups.find((bucket) => bucket.items.some((task) => task.gid === gid));
+    if (group && collapsed.includes(group.key)) {
+      setCollapsed(collapsed.filter((key) => key !== group.key));
     }
+    updateList({ taskGid: gid });
+    updateLayout({ pane: "details", detail: focused ? "expanded" : "open" });
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the current row in view when navigating from the detail toolbar
-  useEffect(() => {
-    if (!selected?.gid || focused || activePane === "projects") return;
-    listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [selected?.gid, focused, activePane]);
 
   const dateFormat = new Intl.DateTimeFormat(locale, {
     day: "numeric",
@@ -334,8 +347,7 @@ export function AsanaOverview({
           onValueChange={(values) => {
             const value = values[0];
             if (value === "projects" || value === "tasks" || value === "details") {
-              setExpanded(false);
-              setPane(value);
+              updateLayout({ pane: value, detail: selected ? "open" : layout.detail });
             }
           }}
         >
@@ -350,31 +362,50 @@ export function AsanaOverview({
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <div
-          className={cn(
-            "flex w-full shrink-0 @min-[46rem]/asana:w-[clamp(10rem,21%,17.5rem)] @min-[46rem]/asana:border-r",
-            activePane !== "projects" && "@max-[46rem]/asana:hidden",
-            focused && "@min-[46rem]/asana:hidden",
-          )}
+      <div ref={rowRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <AsanaPane
+          side="left"
+          size={projectsSize}
+          label={gt`Resize projects panel`}
+          visible={!projectsHidden && !focused}
+          mobileVisible={activePane === "projects"}
         >
           <AsanaProjectList
-            storageKey={`t3code:asana:starred:v1:${environmentId}:${connection.user?.gid}:${connection.selectedWorkspaceGid}`}
+            scope={scope}
             projects={projects}
             total={allTasks.length}
             selected={selectedProjectId}
             onSelect={selectProject}
+            onCollapse={() => updateLayout({ projectsHidden: true })}
           />
-        </div>
+        </AsanaPane>
         <section
           className={cn(
-            "@container/list flex min-w-0 flex-1 flex-col",
+            "@container/list flex min-w-0 flex-1 flex-col bg-background @min-[46rem]/asana:min-w-64",
             activePane !== "tasks" && "@max-[46rem]/asana:hidden",
             focused && "@min-[46rem]/asana:hidden",
           )}
           aria-label={gt`Open tasks`}
         >
           <div className="flex h-14 shrink-0 items-center gap-2.5 px-4 @max-sm/list:px-3">
+            {projectsHidden ? (
+              <div className="-ml-1 @max-[46rem]/asana:hidden">
+                <SharedTooltipTrigger
+                  label={gt`Show projects`}
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost-muted"
+                      aria-label={gt`Show projects`}
+                      aria-expanded={false}
+                      onClick={() => updateLayout({ projectsHidden: false })}
+                    />
+                  }
+                >
+                  <PanelLeftOpenIcon aria-hidden className="size-4" />
+                </SharedTooltipTrigger>
+              </div>
+            ) : null}
             {project ? (
               <AsanaProjectIcon color={project.color} />
             ) : (
@@ -400,14 +431,11 @@ export function AsanaOverview({
                 value={search}
                 aria-label={gt`Search assigned Asana tasks`}
                 placeholder={gt`Search tasks`}
-                onChange={(event) => {
-                  setSearch(event.currentTarget.value);
-                  setCollapsed(new Set());
-                }}
+                onChange={(event) => setFilters({ search: event.currentTarget.value })}
                 onKeyDown={(event) => {
                   if (event.key === "Escape" && search) {
                     event.stopPropagation();
-                    setSearch("");
+                    setFilters({ search: "" });
                   }
                 }}
               />
@@ -417,7 +445,7 @@ export function AsanaOverview({
                     variant="ghost-muted"
                     size="icon-xs"
                     aria-label={gt`Clear search`}
-                    onClick={() => setSearch("")}
+                    onClick={() => setFilters({ search: "" })}
                   >
                     <XIcon className="size-3.5" />
                   </Button>
@@ -429,10 +457,7 @@ export function AsanaOverview({
                 variant={workingOnly ? "info-outline" : "outline"}
                 aria-pressed={workingOnly}
                 aria-description={gt`Show only tasks with working threads`}
-                onClick={() => {
-                  setWorkingOnly(!workingOnly);
-                  setCollapsed(new Set());
-                }}
+                onClick={() => setFilters({ workingOnly: !workingOnly })}
               >
                 <span
                   aria-hidden
@@ -462,8 +487,7 @@ export function AsanaOverview({
                       value === "section" ||
                       value === "due"
                     ) {
-                      setGroupBy(value);
-                      setCollapsed(new Set());
+                      updateList({ groupBy: value });
                     }
                   }}
                 >
@@ -495,7 +519,7 @@ export function AsanaOverview({
                       value === "modified" ||
                       value === "name"
                     )
-                      setSortBy(value);
+                      updateList({ sortBy: value });
                   }}
                 >
                   <MenuGroupLabel>
@@ -549,7 +573,7 @@ export function AsanaOverview({
               </Empty>
             ) : (
               groups.map((group) => {
-                const open = !collapsed.has(group.key);
+                const open = !collapsed.includes(group.key);
                 const label = groupLabel(group.value);
                 return (
                   <section key={group.key} className="pb-1.5">
@@ -558,10 +582,11 @@ export function AsanaOverview({
                       type="button"
                       aria-expanded={open}
                       onClick={() => {
-                        const updated = new Set(collapsed);
-                        if (open) updated.add(group.key);
-                        else updated.delete(group.key);
-                        setCollapsed(updated);
+                        setCollapsed(
+                          open
+                            ? [...collapsed, group.key]
+                            : collapsed.filter((key) => key !== group.key),
+                        );
                       }}
                     >
                       <ChevronDownIcon
@@ -604,41 +629,39 @@ export function AsanaOverview({
           </div>
         </section>
         {selected ? (
-          <div
-            className={cn(
-              "flex min-h-0 w-full min-w-0 flex-col",
-              activePane !== "details" && "@max-[46rem]/asana:hidden",
-              focused
-                ? "mx-auto max-w-[46rem]"
-                : "@min-[46rem]/asana:w-[clamp(20rem,38%,33rem)] @min-[46rem]/asana:border-l",
-            )}
+          <AsanaPane
+            side="right"
+            size={detailSize}
+            label={gt`Resize task details`}
+            visible
+            expanded={focused}
+            mobileVisible={activePane === "details"}
           >
             <AsanaTaskDetailPanel
               key={JSON.stringify([selectedProjectId, selected.gid])}
               {...common}
+              scope={scope}
               task={selected}
               detailQuery={detailQuery}
               draft={drafts[selected.gid]}
               onDraftChange={(patch) =>
-                setDrafts((current) => ({
-                  ...current,
-                  [selected.gid]: { ...current[selected.gid], ...patch },
+                updateSession((current) => ({
+                  drafts: {
+                    ...current.drafts,
+                    [selected.gid]: { ...current.drafts[selected.gid], ...patch },
+                  },
                 }))
               }
               viewer={connection.user}
               matchedThread={matches.get(selected.gid) ?? null}
               launching={quickRun.launchingTaskGid === selected.gid}
               expanded={focused}
-              onToggleExpanded={() => setExpanded(!expanded)}
+              onToggleExpanded={() => updateLayout({ detail: focused ? "open" : "expanded" })}
               onPrevious={previous ? () => selectTask(previous.gid) : undefined}
               onNext={next ? () => selectTask(next.gid) : undefined}
-              onClose={() => {
-                setExpanded(false);
-                setPane("tasks");
-                setSelectedGid(null);
-              }}
+              onClose={() => updateLayout({ detail: "closed", pane: "tasks" })}
             />
-          </div>
+          </AsanaPane>
         ) : null}
       </div>
     </div>

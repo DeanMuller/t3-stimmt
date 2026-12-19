@@ -1,12 +1,14 @@
 import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import { ExternalLinkIcon, SettingsIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "~/env";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { asanaEnvironment } from "~/state/asana";
@@ -39,6 +41,7 @@ import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import { AsanaOverview } from "./AsanaOverview";
 
+const StoredEnvironmentId = Schema.NullOr(EnvironmentId);
 const ASANA_PAT_HELP_URL = "https://app.asana.com/0/my-apps";
 const LIVE_POLL_INTERVAL_MS = 60_000;
 
@@ -49,8 +52,11 @@ export function AsanaPage() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const allProjects = useProjects();
 
-  const [selectedEnvironmentOverride, setSelectedEnvironmentOverride] =
-    useState<EnvironmentId | null>(null);
+  const [selectedEnvironmentOverride, setSelectedEnvironmentOverride] = useLocalStorage(
+    "t3code:asana:environment:v1",
+    null,
+    StoredEnvironmentId,
+  );
   const environmentId =
     (selectedEnvironmentOverride !== null &&
     environments.some((env) => env.environmentId === selectedEnvironmentOverride)

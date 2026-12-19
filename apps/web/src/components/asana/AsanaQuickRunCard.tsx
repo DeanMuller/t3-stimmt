@@ -81,6 +81,8 @@ interface AsanaQuickRunCardProps {
   readonly launching: boolean;
   readonly savingMapping: boolean;
   readonly compact?: boolean | undefined;
+  readonly collapsed?: boolean;
+  readonly onToggleCollapsed?: () => void;
   readonly initialInstructions?: string | undefined;
   readonly onInstructionsChange?: (text: string) => void;
   readonly onSaveMapping?: (asanaProjectGid: string, projectId: ProjectId) => Promise<void>;
@@ -101,6 +103,8 @@ export function AsanaQuickRunCard({
   launching,
   savingMapping,
   compact = false,
+  collapsed = false,
+  onToggleCollapsed,
   initialInstructions,
   onInstructionsChange,
   onSaveMapping,
@@ -125,7 +129,6 @@ export function AsanaQuickRunCard({
     ...DEFAULT_ASANA_QUICK_RUN_OPTIONS,
     extraInstructions: initialInstructions ?? "",
   });
-  const [collapsed, setCollapsed] = useState(false);
 
   const continuingExisting =
     matchedThread !== null && (targetModeOverride ?? "continue") === "continue";
@@ -351,16 +354,16 @@ export function AsanaQuickRunCard({
           type="button"
           className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left text-sm font-semibold focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={onToggleCollapsed}
         >
           {collapsed ? (
             <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           ) : (
             <ChevronDownIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           )}
-          <span className="shrink-0">{heading}</span>
+          <span className="min-w-0 wrap-anywhere @min-[24rem]/run:shrink-0">{heading}</span>
           {collapsed && summary ? (
-            <span className="ml-1 truncate border-l pl-3 text-xs font-normal text-muted-foreground">
+            <span className="ml-1 min-w-0 truncate border-l pl-3 text-xs font-normal text-muted-foreground @max-[24rem]/run:hidden">
               {summary}
             </span>
           ) : null}

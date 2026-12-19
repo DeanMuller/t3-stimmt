@@ -6,7 +6,6 @@ import {
   CircleChevronDownIcon,
   FingerprintPatternIcon,
 } from "lucide-react";
-import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
@@ -65,12 +64,19 @@ export function AsanaAvatar({
   );
 }
 
-export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }) {
+export function AsanaTaskFields({
+  detail,
+  expanded,
+  onToggle,
+}: {
+  readonly detail: AsanaTaskDetail;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
   const { task, assignee, dependencies = [] } = detail;
   const customFields = (detail.customFields ?? []).filter(
     (field) => !task.status || field.name.trim().toLowerCase() !== "status",
   );
-  const [expanded, setExpanded] = useState(false);
   const locale = useLocale();
   const gt = useGT();
   const due = task.dueAt ?? (task.dueOn ? task.dueOn + "T00:00:00" : null);
@@ -226,11 +232,7 @@ export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }
               })}
             </dl>
           ) : null}
-          <InlineButton
-            tone="muted"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-          >
+          <InlineButton tone="muted" aria-expanded={expanded} onClick={onToggle}>
             <ChevronDownIcon aria-hidden className={cn("size-3.5", !expanded && "-rotate-90")} />
             {expanded ? <T>Hide custom fields</T> : <T>Show custom fields</T>}
           </InlineButton>

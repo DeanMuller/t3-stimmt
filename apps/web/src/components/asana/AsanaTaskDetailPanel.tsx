@@ -20,6 +20,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckCircle2Icon,
@@ -35,6 +36,7 @@ import {
 } from "lucide-react";
 import { useRef } from "react";
 
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { asanaEnvironment } from "../../state/asana";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery, type EnvironmentQueryView } from "../../state/query";
@@ -58,13 +60,10 @@ import {
   type AsanaQuickRunInput,
 } from "./useAsanaQuickRun";
 
-export interface AsanaTaskDraft {
-  readonly comment?: string;
-  readonly posting?: boolean;
-  readonly instructions?: string;
-}
+import { useAsanaScroll, type AsanaTaskDraft } from "./asanaViewState";
 
 interface AsanaTaskDetailPanelProps {
+  readonly scope: string;
   readonly draft: AsanaTaskDraft | undefined;
   readonly onDraftChange: (patch: AsanaTaskDraft) => void;
   readonly environmentId: EnvironmentId;
@@ -93,6 +92,7 @@ interface AsanaTaskDetailPanelProps {
 }
 
 export function AsanaTaskDetailPanel({
+  scope,
   environmentId,
   task,
   viewer,
@@ -120,6 +120,17 @@ export function AsanaTaskDetailPanel({
   const gt = useGT();
   const commentsRef = useRef<HTMLElement>(null);
   const detail = detailQuery.data;
+  const scrollRef = useAsanaScroll(`detail:${scope}:${task.gid}`, detail !== null);
+  const [runCollapsed, setRunCollapsed] = useLocalStorage(
+    `t3code:asana:run-collapsed:v1:${scope}`,
+    false,
+    Schema.Boolean,
+  );
+  const [fieldsExpanded, setFieldsExpanded] = useLocalStorage(
+    `t3code:asana:fields-expanded:v1:${scope}`,
+    false,
+    Schema.Boolean,
+  );
   const activeTask = detail ? { ...detail.task, projects: task.projects } : task;
   const displayKey = asanaTaskDisplayKey(activeTask);
   const displayTitle = asanaTaskDisplayTitle(activeTask);
@@ -183,7 +194,7 @@ export function AsanaTaskDetailPanel({
 
   return (
     <aside
-      className="@container/detail flex min-h-0 flex-1 flex-col bg-foreground/[0.01]"
+      className="@container/detail flex min-h-0 flex-1 flex-col bg-background"
       aria-label={displayTitle}
     >
       <div className="flex h-13 shrink-0 items-center gap-0.5 pr-2.5 pl-4 @sm/detail:pr-3 @sm/detail:pl-5">
@@ -262,7 +273,10 @@ export function AsanaTaskDetailPanel({
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-5 @min-[23rem]/detail:px-4 @sm/detail:px-5">
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-5 @min-[23rem]/detail:px-4 @sm/detail:px-5"
+      >
         <div className="flex flex-col gap-4">
           <h2 className="text-xl font-semibold leading-tight tracking-tight text-pretty wrap-anywhere @max-[23rem]/detail:text-lg @lg/detail:text-2xl">
             {displayTitle}
@@ -279,6 +293,8 @@ export function AsanaTaskDetailPanel({
           ) : (
             <AsanaQuickRunCard
               key={activeTask.gid}
+              collapsed={runCollapsed}
+              onToggleCollapsed={() => setRunCollapsed(!runCollapsed)}
               initialInstructions={draft?.instructions}
               onInstructionsChange={(instructions) => onDraftChange({ instructions })}
               environmentId={environmentId}
@@ -297,7 +313,13 @@ export function AsanaTaskDetailPanel({
               onOpenInDraft={(draftInput) => onOpenInDraft({ task: activeTask, ...draftInput })}
             />
           )}
-          {detail ? <AsanaTaskFields detail={detail} /> : null}
+          {detail ? (
+            <AsanaTaskFields
+              detail={detail}
+              expanded={fieldsExpanded}
+              onToggle={() => setFieldsExpanded(!fieldsExpanded)}
+            />
+          ) : null}
           {detailQuery.isPending && detail === null ? (
             <div className="flex flex-col gap-2">
               <Skeleton className="h-4 w-28" />

@@ -1,16 +1,25 @@
 import type { AsanaProjectRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, InboxIcon, SearchIcon, StarIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import {
+  ChevronDownIcon,
+  InboxIcon,
+  PanelLeftCloseIcon,
+  SearchIcon,
+  StarIcon,
+  XIcon,
+} from "lucide-react";
+import { useRef } from "react";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AsanaProjectIcon } from "./AsanaLabels";
+import { useAsanaScroll, useAsanaSession } from "./asanaViewState";
 
 const StarredProjects = Schema.Array(Schema.String);
+const ProjectGroups = Schema.Struct({ starred: Schema.Boolean, other: Schema.Boolean });
 
 export interface ProjectEntry extends AsanaProjectRef {
   count: number;
@@ -18,22 +27,38 @@ export interface ProjectEntry extends AsanaProjectRef {
 }
 
 export function AsanaProjectList({
-  storageKey,
+  scope,
+  onCollapse,
   projects,
   total,
   selected,
   onSelect,
 }: {
-  readonly storageKey: string;
+  readonly scope: string;
+  readonly onCollapse: () => void;
   readonly projects: ReadonlyArray<ProjectEntry>;
   readonly total: number;
   readonly selected: string | null;
   readonly onSelect: (gid: string | null) => void;
 }) {
   const gt = useGT();
-  const [starred, setStarred] = useLocalStorage(storageKey, [], StarredProjects);
-  const [search, setSearch] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState({ starred: false, other: false });
+  const [starred, setStarred] = useLocalStorage(
+    `t3code:asana:starred:v1:${scope}`,
+    [],
+    StarredProjects,
+  );
+  const {
+    session: { projectSearch: search },
+    updateSession,
+  } = useAsanaSession(scope);
+  const focusSearch = useRef(false);
+  const setSearch = (projectSearch: string | null) => updateSession({ projectSearch });
+  const [collapsed, setCollapsed] = useLocalStorage(
+    `t3code:asana:project-groups:v1:${scope}`,
+    { starred: false, other: false },
+    ProjectGroups,
+  );
+  const scrollRef = useAsanaScroll(`projects:${scope}`);
   const query = search?.trim().toLowerCase();
   const filtered = query ? projects.filter((p) => p.name.toLowerCase().includes(query)) : projects;
   const groups = [
@@ -132,11 +157,11 @@ export function AsanaProjectList({
 
   return (
     <nav
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-foreground/[0.035]"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
       aria-label={gt`Asana projects`}
     >
-      <div className="flex h-14 shrink-0 items-center justify-between pr-3 pl-4">
-        <h2 className="text-base font-semibold">
+      <div className="flex h-14 shrink-0 items-center gap-0.5 pr-2 pl-4">
+        <h2 className="min-w-0 flex-1 truncate text-base font-semibold @min-[46rem]/asana:@max-[60rem]/asana:text-sm">
           <T>Projects</T>
         </h2>
         <Button
@@ -144,16 +169,38 @@ export function AsanaProjectList({
           variant="ghost-muted"
           aria-label={gt`Find a project`}
           aria-expanded={search !== null}
-          onClick={() => setSearch(search === null ? "" : null)}
+          onClick={() => {
+            focusSearch.current = search === null;
+            setSearch(search === null ? "" : null);
+          }}
         >
           {search === null ? <SearchIcon className="size-4" /> : <XIcon className="size-4" />}
         </Button>
+        <div className="@max-[46rem]/asana:hidden">
+          <SharedTooltipTrigger
+            label={gt`Hide projects`}
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={gt`Hide projects`}
+                aria-expanded
+                onClick={onCollapse}
+              />
+            }
+          >
+            <PanelLeftCloseIcon aria-hidden className="size-4" />
+          </SharedTooltipTrigger>
+        </div>
       </div>
       {search !== null ? (
         <div className="px-2 pb-2">
           <Input
             ref={(input) => {
-              input?.focus();
+              if (input && focusSearch.current) {
+                focusSearch.current = false;
+                input.focus();
+              }
             }}
             type="search"
             size="sm"
@@ -171,7 +218,7 @@ export function AsanaProjectList({
           />
         </div>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-5">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-5">
         {row(null)}
         <div className="mx-1.5 mt-3 border-t" />
         {groups.map(({ key, label, items }) => {
