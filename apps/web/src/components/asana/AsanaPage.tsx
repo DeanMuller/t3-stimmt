@@ -11,8 +11,17 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var, plural, part } from "gt-react";
-import { ExternalLinkIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
+import {
+  ArrowDownUpIcon,
+  ChevronDownIcon,
+  ExternalLinkIcon,
+  FolderIcon,
+  LayersIcon,
+  ListFilterIcon,
+  SearchIcon,
+  SettingsIcon,
+} from "lucide-react";
 import { Fragment, useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -25,14 +34,12 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { AsanaIcon } from "../Icons";
-import { RelativeTime } from "../RelativeTime";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { SecretInput } from "../settings/SecretInput";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
 import {
   Empty,
   EmptyContent,
@@ -41,15 +48,23 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "../ui/empty";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Separator } from "../ui/separator";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
-import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { AsanaTaskDetailPanel } from "./AsanaTaskDetailPanel";
 import { AsanaTaskRow } from "./AsanaTaskRow";
 import { toAsanaMatchableThread, useAsanaQuickRun } from "./useAsanaQuickRun";
@@ -348,15 +363,8 @@ export function AsanaPage() {
   };
 
   const isConnected = connection !== null && connection.connected && connection.user !== null;
-  const activeWorkspace = connection?.workspaces.find(
-    (workspace) => workspace.gid === (workspaceOverride ?? connection.selectedWorkspaceGid),
-  );
-  const selectedAsanaProjectName =
-    asanaProjectFilter === ALL_PROJECTS_FILTER
-      ? gt`All Asana projects`
-      : (asanaProjectOptions.find((option) => option.gid === asanaProjectFilter)?.name ??
-        gt`All Asana projects`);
-  const includeCompletedId = "asana-include-completed";
+  const activeFilterCount =
+    (asanaProjectFilter !== ALL_PROJECTS_FILTER ? 1 : 0) + (includeCompleted ? 1 : 0);
 
   return (
     <SidebarInset
@@ -372,26 +380,11 @@ export function AsanaPage() {
           >
             <WorkspaceBreadcrumb ariaLabel={gt`Asana breadcrumb`}>
               <WorkspaceBreadcrumbItem current>
-                <span className="inline-flex items-center gap-1.5">
-                  <AsanaIcon className="size-3.5 text-muted-foreground" />
-                  <h1 className="truncate">
-                    <T>Asana</T>
-                  </h1>
-                </span>
+                <h1 className="truncate">
+                  <T>Asana</T>
+                </h1>
               </WorkspaceBreadcrumbItem>
             </WorkspaceBreadcrumb>
-
-            {isConnected && connection.user ? (
-              <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
-                <span className="size-2 rounded-full bg-success" aria-hidden />
-                <span className="truncate">{connection.user.name}</span>
-                {data?.fetchedAt ? (
-                  <span className="text-muted-foreground/70">
-                    · <RelativeTime timestamp={data.fetchedAt} />
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
 
             <div className="min-w-0 flex-1" />
 
@@ -427,21 +420,11 @@ export function AsanaPage() {
 
               <Button
                 size="icon-sm"
-                variant="outline"
-                aria-label={gt`Refresh Asana tasks`}
-                disabled={tasksQuery.isPending || environmentId === null}
-                onClick={tasksQuery.refresh}
-              >
-                <RefreshIcon size="sm" refreshing={tasksQuery.isPending} />
-              </Button>
-
-              <Button
-                size="icon-sm"
-                variant="outline"
+                variant="ghost"
                 aria-label={gt`Asana settings`}
                 onClick={() => void navigate({ to: "/settings/source-control", hash: "asana" })}
               >
-                <SettingsIcon className="size-3.5" />
+                <SettingsIcon className="size-4" />
               </Button>
             </div>
           </WorkspacePageHeader>
@@ -501,8 +484,7 @@ export function AsanaPage() {
                       ) : (
                         <T>
                           Paste an Asana Personal Access Token to load tasks assigned to you live
-                          and quick-run T3 threads with response drafting, Asana posting, or
-                          staging/master merges.
+                          and quick-run T3 threads with response drafting or staging/master merges.
                         </T>
                       )}
                     </EmptyDescription>
@@ -562,145 +544,178 @@ export function AsanaPage() {
               ) : (
                 <>
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative min-w-52 flex-1">
-                      <Input
-                        size="sm"
+                    <InputGroup className="min-w-52 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
+                      <InputGroupAddon>
+                        <SearchIcon aria-hidden />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        type="text"
+                        role="searchbox"
                         value={searchQuery}
                         aria-label={gt`Search assigned Asana tasks`}
                         placeholder={gt`Search assigned tasks, IDs, projects...`}
-                        onChange={(event) => setSearchQuery(event.target.value)}
+                        onChange={(event) => setSearchQuery(event.currentTarget.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape" && searchQuery.length > 0) {
+                            event.stopPropagation();
+                            setSearchQuery("");
+                          }
+                        }}
                       />
-                    </div>
+                    </InputGroup>
 
-                    {connection.workspaces.length > 1 ? (
-                      <Select
-                        value={workspaceOverride ?? connection.selectedWorkspaceGid ?? ""}
-                        onValueChange={(value) => void handleWorkspaceChange(value)}
+                    <Menu>
+                      <MenuTrigger
+                        aria-label={gt`Sort Asana tasks`}
+                        render={<Button variant="outline" />}
                       >
-                        <SelectTrigger aria-label={gt`Asana workspace`} size="sm" className="w-44">
-                          <SelectValue>{activeWorkspace?.name ?? gt`Workspace`}</SelectValue>
-                        </SelectTrigger>
-                        <SelectPopup>
-                          {connection.workspaces.map((workspace) => (
-                            <SelectItem key={workspace.gid} value={workspace.gid}>
-                              {workspace.name}
-                            </SelectItem>
-                          ))}
-                        </SelectPopup>
-                      </Select>
-                    ) : null}
-
-                    {asanaProjectOptions.length > 0 ? (
-                      <Select
-                        value={asanaProjectFilter}
-                        onValueChange={(value) =>
-                          setAsanaProjectFilter(value ?? ALL_PROJECTS_FILTER)
-                        }
-                      >
-                        <SelectTrigger
-                          aria-label={gt`Filter by Asana project`}
-                          size="sm"
-                          className="w-48"
-                        >
-                          <SelectValue>{selectedAsanaProjectName}</SelectValue>
-                        </SelectTrigger>
-                        <SelectPopup>
-                          <SelectItem value={ALL_PROJECTS_FILTER}>
-                            <T>All Asana projects</T>
-                          </SelectItem>
-                          {asanaProjectOptions.map((project) => (
-                            <SelectItem key={project.gid} value={project.gid}>
-                              {project.name}
-                            </SelectItem>
-                          ))}
-                        </SelectPopup>
-                      </Select>
-                    ) : null}
-
-                    <Select
-                      value={sortBy}
-                      onValueChange={(value) => {
-                        if (
-                          value === "project" ||
-                          value === "due" ||
-                          value === "modified" ||
-                          value === "name"
-                        ) {
-                          setSortBy(value);
-                        }
-                      }}
-                    >
-                      <SelectTrigger aria-label={gt`Sort Asana tasks`} size="sm" className="w-36">
-                        <SelectValue>
-                          {sortBy === "project"
-                            ? gt`Project`
-                            : sortBy === "due"
-                              ? gt`Due date`
-                              : sortBy === "modified"
-                                ? gt`Recently updated`
-                                : gt`Title`}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectItem value="project">
-                          <T>Project</T>
-                        </SelectItem>
-                        <SelectItem value="due">
-                          <T>Due date</T>
-                        </SelectItem>
-                        <SelectItem value="modified">
-                          <T>Recently updated</T>
-                        </SelectItem>
-                        <SelectItem value="name">
-                          <T>Title</T>
-                        </SelectItem>
-                      </SelectPopup>
-                    </Select>
-
-                    <ToggleGroup
-                      value={[groupBy]}
-                      onValueChange={(next) => {
-                        const picked = next[0];
-                        if (picked === "section" || picked === "project") setGroupBy(picked);
-                      }}
-                    >
-                      <ToggleGroupItem value="project">
-                        <T>By project</T>
-                      </ToggleGroupItem>
-                      <ToggleGroupItem value="section">
-                        <T>By section</T>
-                      </ToggleGroupItem>
-                    </ToggleGroup>
-
-                    <div className="flex items-center gap-1.5 pl-1">
-                      <Checkbox
-                        id={includeCompletedId}
-                        checked={includeCompleted}
-                        onCheckedChange={(checked) => setIncludeCompleted(checked === true)}
-                      />
-                      <Label htmlFor={includeCompletedId}>
-                        <span className="cursor-pointer text-xs text-muted-foreground">
-                          <T>Recently completed</T>
+                        <ArrowDownUpIcon aria-hidden className="size-4" />
+                        <span>
+                          <T>Sort</T>
                         </span>
-                      </Label>
-                    </div>
-                  </div>
+                      </MenuTrigger>
+                      <MenuPopup align="end" side="bottom">
+                        <MenuRadioGroup
+                          value={sortBy}
+                          onValueChange={(value) => {
+                            if (
+                              value === "project" ||
+                              value === "due" ||
+                              value === "modified" ||
+                              value === "name"
+                            ) {
+                              setSortBy(value);
+                            }
+                          }}
+                        >
+                          <MenuGroupLabel>
+                            <T>Sort by</T>
+                          </MenuGroupLabel>
+                          <MenuRadioItem value="project">
+                            <T>Project</T>
+                          </MenuRadioItem>
+                          <MenuRadioItem value="due">
+                            <T>Due date</T>
+                          </MenuRadioItem>
+                          <MenuRadioItem value="modified">
+                            <T>Recently updated</T>
+                          </MenuRadioItem>
+                          <MenuRadioItem value="name">
+                            <T>Title</T>
+                          </MenuRadioItem>
+                        </MenuRadioGroup>
+                      </MenuPopup>
+                    </Menu>
 
-                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <span>
-                      {gt`${plural(
-                        { count: filteredTasks.length },
-                        {
-                          one: part`${{ count: filteredTasks.length }} task assigned to you`,
-                          other: part`${{ count: filteredTasks.length }} tasks assigned to you`,
-                        },
-                      )}`}
-                    </span>
-                    {activeWorkspace ? (
-                      <Badge variant="secondary" size="sm">
-                        {activeWorkspace.name}
-                      </Badge>
-                    ) : null}
+                    <Menu>
+                      <MenuTrigger
+                        aria-label={gt`Filter Asana tasks`}
+                        render={<Button variant="outline" />}
+                      >
+                        <ListFilterIcon aria-hidden className="size-4" />
+                        <span>
+                          <T>Filters</T>
+                        </span>
+                        {activeFilterCount > 0 ? (
+                          <Badge variant="secondary" size="sm">
+                            {activeFilterCount}
+                          </Badge>
+                        ) : null}
+                      </MenuTrigger>
+                      <MenuPopup align="end" side="bottom">
+                        {connection.workspaces.length > 1 ? (
+                          <>
+                            <MenuRadioGroup
+                              value={workspaceOverride ?? connection.selectedWorkspaceGid ?? ""}
+                              onValueChange={(value) => void handleWorkspaceChange(value)}
+                            >
+                              <MenuGroupLabel>
+                                <T>Workspace</T>
+                              </MenuGroupLabel>
+                              {connection.workspaces.map((workspace) => (
+                                <MenuRadioItem key={workspace.gid} value={workspace.gid}>
+                                  {workspace.name}
+                                </MenuRadioItem>
+                              ))}
+                            </MenuRadioGroup>
+                            <MenuSeparator />
+                          </>
+                        ) : null}
+
+                        <MenuCheckboxItem
+                          checked={includeCompleted}
+                          onCheckedChange={(checked) => setIncludeCompleted(checked === true)}
+                        >
+                          <T>Recently completed</T>
+                        </MenuCheckboxItem>
+
+                        {asanaProjectOptions.length > 0 ? (
+                          <>
+                            <MenuSeparator />
+                            <MenuRadioGroup
+                              value={asanaProjectFilter}
+                              onValueChange={(value) =>
+                                setAsanaProjectFilter(value || ALL_PROJECTS_FILTER)
+                              }
+                            >
+                              <MenuGroupLabel>
+                                <T>Asana project</T>
+                              </MenuGroupLabel>
+                              <MenuRadioItem value={ALL_PROJECTS_FILTER}>
+                                <T>All Asana projects</T>
+                              </MenuRadioItem>
+                              {asanaProjectOptions.map((project) => (
+                                <MenuRadioItem key={project.gid} value={project.gid}>
+                                  {project.name}
+                                </MenuRadioItem>
+                              ))}
+                            </MenuRadioGroup>
+                          </>
+                        ) : null}
+                      </MenuPopup>
+                    </Menu>
+
+                    <Menu>
+                      <MenuTrigger
+                        aria-label={gt`Group Asana tasks`}
+                        render={<Button variant="outline" />}
+                      >
+                        <LayersIcon aria-hidden className="size-4" />
+                        <span>{groupBy === "project" ? <T>By project</T> : <T>By section</T>}</span>
+                        <ChevronDownIcon
+                          aria-hidden
+                          className="size-3.5 text-muted-foreground/70"
+                        />
+                      </MenuTrigger>
+                      <MenuPopup align="end" side="bottom">
+                        <MenuRadioGroup
+                          value={groupBy}
+                          onValueChange={(value) => {
+                            if (value === "project" || value === "section") setGroupBy(value);
+                          }}
+                        >
+                          <MenuGroupLabel>
+                            <T>Group by</T>
+                          </MenuGroupLabel>
+                          <MenuRadioItem value="project">
+                            <T>By project</T>
+                          </MenuRadioItem>
+                          <MenuRadioItem value="section">
+                            <T>By section</T>
+                          </MenuRadioItem>
+                        </MenuRadioGroup>
+                      </MenuPopup>
+                    </Menu>
+
+                    <Button
+                      size="icon"
+                      variant="outline"
+                      aria-label={gt`Refresh Asana tasks`}
+                      disabled={tasksQuery.isPending || environmentId === null}
+                      onClick={tasksQuery.refresh}
+                    >
+                      <RefreshIcon size="md" refreshing={tasksQuery.isPending} />
+                    </Button>
                   </div>
 
                   {filteredTasks.length === 0 ? (
@@ -726,18 +741,22 @@ export function AsanaPage() {
                       </EmptyHeader>
                     </Empty>
                   ) : (
-                    <div className="flex flex-col gap-5 pb-6">
+                    <div className="space-y-3 pb-6">
                       {grouped.map((group) => (
-                        <section key={group.key} className="flex flex-col gap-1">
-                          <h2 className="flex items-center justify-between gap-2 px-2.5 text-xs font-medium text-muted-foreground">
-                            <span className="truncate">{group.label}</span>
-                            <span className="shrink-0 tabular-nums">
-                              <T>
-                                <Var>{group.tasks.length}</Var>
-                              </T>
+                        <section key={group.key}>
+                          <div className="flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground/70">
+                            {groupBy === "project" ? (
+                              <FolderIcon aria-hidden className="size-3.5 shrink-0" />
+                            ) : (
+                              <LayersIcon aria-hidden className="size-3.5 shrink-0" />
+                            )}
+                            <h2 className="min-w-0 truncate">{group.label}</h2>
+                            <span className="shrink-0 tabular-nums text-muted-foreground/50">
+                              {group.tasks.length}
                             </span>
-                          </h2>
-                          <div className="flex flex-col">
+                            <Separator className="min-w-2 flex-1" />
+                          </div>
+                          <div>
                             {group.tasks.map((task, index) => (
                               <Fragment key={task.gid}>
                                 {index > 0 ? <Separator /> : null}

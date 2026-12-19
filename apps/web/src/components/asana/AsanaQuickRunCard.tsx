@@ -26,7 +26,6 @@ import {
   ArrowUpRightIcon,
   BookmarkCheckIcon,
   CornerDownRightIcon,
-  MessageSquareTextIcon,
   PlayIcon,
   SquarePenIcon,
 } from "lucide-react";
@@ -44,13 +43,13 @@ import {
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import type { TraitsSelectionInput } from "../chat/TraitsPicker";
 import { resolveCompatibleRuntimeMode, resolveRuntimeModeOptions } from "../chat/runtimeModeConfig";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Separator } from "../ui/separator";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import type { AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
@@ -270,29 +269,22 @@ export function AsanaQuickRunCard({
       className={
         compact
           ? "flex flex-col gap-3"
-          : "flex flex-col gap-3.5 rounded-lg border border-border bg-card/50 p-3.5"
+          : "flex flex-col gap-3.5 rounded-lg border border-border/80 bg-card/40 p-4"
       }
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          {continuingExisting ? (
-            <CornerDownRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
-          ) : (
-            <PlayIcon aria-hidden className="size-3.5 text-muted-foreground" />
-          )}
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            {continuingExisting ? <T>Continue T3 thread</T> : <T>Quick-run T3 thread</T>}
-          </h3>
-        </div>
+        <h3 className="text-xs font-medium text-muted-foreground">
+          {continuingExisting ? <T>Continue thread</T> : <T>Quick-run</T>}
+        </h3>
         {!continuingExisting && matched && effectiveProject?.id === matched.project.id ? (
           <Badge variant="secondary" size="sm">
-            {matched.source === "mapped" ? <T>Mapped project</T> : <T>Auto-matched</T>}
+            {matched.source === "mapped" ? <T>Mapped</T> : <T>Auto-matched</T>}
           </Badge>
         ) : null}
       </div>
 
       {matchedThread !== null ? (
-        <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-2.5">
+        <div className="flex flex-col gap-2.5 rounded-md border border-border/70 bg-muted/30 p-3">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -361,29 +353,14 @@ export function AsanaQuickRunCard({
       ) : null}
 
       {!continuingExisting ? (
-        <div className="grid gap-2.5">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted-foreground">
-                <T>Project</T>
-              </span>
-              {canSaveMapping ? (
-                <Button
-                  size="xs"
-                  variant="ghost-muted"
-                  disabled={savingMapping}
-                  onClick={() => void onSaveMapping(primaryAsanaProject.gid, effectiveProject.id)}
-                >
-                  <BookmarkCheckIcon className="size-3" />
-                  <T>
-                    Remember for <Var>{primaryAsanaProject.name}</Var>
-                  </T>
-                </Button>
-              ) : null}
-            </div>
+        <div className="grid grid-cols-[5.25rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2.5">
+          <span className="flex h-9 items-center text-xs text-muted-foreground sm:h-8">
+            <T>Project</T>
+          </span>
+          <div className="flex min-w-0 flex-col gap-1">
             {projects.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                <T>Add a project in T3 Code first to launch threads from Asana tasks.</T>
+                <T>Add a project in T3 Code first.</T>
               </p>
             ) : (
               <Select
@@ -392,7 +369,7 @@ export function AsanaQuickRunCard({
                   if (value) setSelectedProjectId(value as ProjectId);
                 }}
               >
-                <SelectTrigger aria-label={gt`Target T3 project`} size="sm" className="w-full">
+                <SelectTrigger aria-label={gt`Target T3 project`} className="w-full">
                   <SelectValue>{effectiveProject?.title ?? gt`Choose project`}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
@@ -404,114 +381,107 @@ export function AsanaQuickRunCard({
                 </SelectPopup>
               </Select>
             )}
+            {canSaveMapping ? (
+              <div>
+                <InlineButton
+                  disabled={savingMapping}
+                  onClick={() => void onSaveMapping(primaryAsanaProject.gid, effectiveProject.id)}
+                >
+                  <BookmarkCheckIcon aria-hidden className="size-3" />
+                  <span className="truncate">
+                    <T>
+                      Remember for <Var>{primaryAsanaProject.name}</Var>
+                    </T>
+                  </span>
+                </InlineButton>
+              </div>
+            ) : null}
           </div>
 
-          <div className="flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted-foreground">
-                <T>Workspace</T>
-              </span>
-              <ToggleGroup
-                value={[envMode]}
-                onValueChange={(next) => {
-                  const picked = next[0];
-                  if (picked === "worktree" || picked === "local") setEnvMode(picked);
+          <span className="flex h-9 items-center text-xs text-muted-foreground sm:h-8">
+            <T>Model</T>
+          </span>
+          <div className="min-w-0">
+            {effectiveSelection !== null && instanceEntries.length > 0 ? (
+              <ProviderModelPicker
+                environmentId={environmentId}
+                workspaceCwd={effectiveProject?.workspaceRoot ?? null}
+                activeInstanceId={effectiveSelection.instanceId}
+                model={effectiveSelection.model}
+                lockedProvider={null}
+                instanceEntries={instanceEntries}
+                modelOptionsByInstance={modelOptionsByInstance}
+                size="sm"
+                isComposerOwned={false}
+                popupAlign="end"
+                triggerAriaLabel={gt`Model for quick run`}
+                triggerClassName={cn(
+                  "group/model-trigger h-9 sm:h-8 w-full max-w-none sm:max-w-none justify-between px-2.5 text-left",
+                  SETTINGS_PICKER_TRIGGER_CLASSNAME,
+                )}
+                triggerSuffix={effort.suffix}
+                triggerDetail={effort.detail}
+                effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+                footer={
+                  <ComposerPickerFooter
+                    traits={traitsInput}
+                    runtimeMode={compatibleRuntimeMode}
+                    runtimeModeOptions={compatibleRuntimeModeOptions}
+                    onRuntimeModeChange={setRuntimeModeOverride}
+                  />
+                }
+                onOpenProviderSetup={(instanceId) => {
+                  void navigate({
+                    to: "/settings/providers",
+                    search: environmentId ? { environmentId, instanceId } : { instanceId },
+                  });
                 }}
-              >
-                <ToggleGroupItem value="worktree">
-                  <T>Worktree</T>
-                </ToggleGroupItem>
-                <ToggleGroupItem value="local">
-                  <T>Local</T>
-                </ToggleGroupItem>
-              </ToggleGroup>
-            </div>
+                onAddProvider={() => {
+                  void navigate({ to: "/settings/providers" });
+                }}
+                onInstanceModelChange={(instanceId, model) => {
+                  setModelSelectionOverride(
+                    pickModelSelection(effectiveSelection, instanceId, model),
+                  );
+                }}
+              />
+            ) : (
+              <p className="text-xs leading-snug text-muted-foreground">
+                <T>No providers available.</T>{" "}
+                <InlineButton onClick={() => void navigate({ to: "/settings/providers" })}>
+                  <T>Configure in Settings</T>
+                </InlineButton>
+              </p>
+            )}
+          </div>
 
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                <T>Model</T>
-              </span>
-              {effectiveSelection !== null && instanceEntries.length > 0 ? (
-                <ProviderModelPicker
-                  environmentId={environmentId}
-                  workspaceCwd={effectiveProject?.workspaceRoot ?? null}
-                  activeInstanceId={effectiveSelection.instanceId}
-                  model={effectiveSelection.model}
-                  lockedProvider={null}
-                  instanceEntries={instanceEntries}
-                  modelOptionsByInstance={modelOptionsByInstance}
-                  size="sm"
-                  isComposerOwned={false}
-                  popupAlign="end"
-                  triggerAriaLabel={gt`Model for quick run`}
-                  triggerClassName={cn(
-                    "group/model-trigger w-full",
-                    SETTINGS_PICKER_TRIGGER_CLASSNAME,
-                  )}
-                  triggerSuffix={effort.suffix}
-                  triggerDetail={effort.detail}
-                  effortColumn={<ComposerEffortColumn traits={traitsInput} />}
-                  footer={
-                    <ComposerPickerFooter
-                      traits={traitsInput}
-                      runtimeMode={compatibleRuntimeMode}
-                      runtimeModeOptions={compatibleRuntimeModeOptions}
-                      onRuntimeModeChange={setRuntimeModeOverride}
-                    />
-                  }
-                  onOpenProviderSetup={(instanceId) => {
-                    void navigate({
-                      to: "/settings/providers",
-                      search: environmentId ? { environmentId, instanceId } : { instanceId },
-                    });
-                  }}
-                  onAddProvider={() => {
-                    void navigate({ to: "/settings/providers" });
-                  }}
-                  onInstanceModelChange={(instanceId, model) => {
-                    setModelSelectionOverride(
-                      pickModelSelection(effectiveSelection, instanceId, model),
-                    );
-                  }}
-                />
-              ) : (
-                <p className="text-xs leading-snug text-muted-foreground">
-                  <T>No providers available.</T>{" "}
-                  <InlineButton onClick={() => void navigate({ to: "/settings/providers" })}>
-                    <T>Configure in Settings</T>
-                  </InlineButton>
-                </p>
-              )}
-            </div>
+          <span className="flex h-7 items-center text-xs text-muted-foreground">
+            <T>Workspace</T>
+          </span>
+          <div className="flex justify-end">
+            <ToggleGroup
+              value={[envMode]}
+              onValueChange={(next) => {
+                const picked = next[0];
+                if (picked === "worktree" || picked === "local") setEnvMode(picked);
+              }}
+            >
+              <ToggleGroupItem value="worktree">
+                <T>Worktree</T>
+              </ToggleGroupItem>
+              <ToggleGroupItem value="local">
+                <T>Local</T>
+              </ToggleGroupItem>
+            </ToggleGroup>
           </div>
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-2.5 rounded-md border border-border/70 bg-background/60 p-2.5">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-start gap-2">
-            <span className="mt-0.5 flex shrink-0">
-              <Checkbox
-                id={writeCheckboxId}
-                checked={options.writeAsanaResponse}
-                onCheckedChange={(checked) => toggleWriteResponse(checked === true)}
-              />
-            </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <Label htmlFor={writeCheckboxId}>
-                <MessageSquareTextIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                <T>Write response for Asana</T>
-              </Label>
-              <p className="text-2xs leading-snug text-muted-foreground">
-                <T>Draft a status update summarizing the changes for this task.</T>
-              </p>
-            </div>
-          </div>
-        </div>
+      <Separator />
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
-            <PullRequestGlyph.merged aria-hidden className="size-3.5 text-muted-foreground" />
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-muted-foreground">
             <T>Merge after run</T>
           </span>
           <ToggleGroup
@@ -530,37 +500,55 @@ export function AsanaQuickRunCard({
             <ToggleGroupItem value="master">{"master"}</ToggleGroupItem>
           </ToggleGroup>
         </div>
+
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 flex shrink-0">
+            <Checkbox
+              id={writeCheckboxId}
+              checked={options.writeAsanaResponse}
+              onCheckedChange={(checked) => toggleWriteResponse(checked === true)}
+            />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <Label htmlFor={writeCheckboxId}>
+              <T>Write response for Asana</T>
+            </Label>
+            <p className="text-2xs leading-snug text-muted-foreground">
+              <T>Draft a status update summarizing the changes for this task.</T>
+            </p>
+          </div>
+        </div>
+
+        {!compact ? (
+          showExtraInstructions ? (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={extraInputId}>
+                <T>Extra instructions</T>
+              </Label>
+              <Textarea
+                id={extraInputId}
+                size="sm"
+                rows={2}
+                value={options.extraInstructions ?? ""}
+                placeholder={gt`Optional extra guidance for this run...`}
+                onChange={(event) =>
+                  setOptions((current) => ({ ...current, extraInstructions: event.target.value }))
+                }
+              />
+            </div>
+          ) : (
+            <div className="text-xs text-muted-foreground">
+              <InlineButton onClick={() => setShowExtraInstructions(true)}>
+                <T>+ Add extra instructions</T>
+              </InlineButton>
+            </div>
+          )
+        ) : null}
       </div>
 
-      {!compact ? (
-        showExtraInstructions ? (
-          <div className="flex flex-col gap-1">
-            <Label htmlFor={extraInputId}>
-              <T>Extra instructions</T>
-            </Label>
-            <Textarea
-              id={extraInputId}
-              size="sm"
-              rows={2}
-              value={options.extraInstructions ?? ""}
-              placeholder={gt`Optional extra guidance for this run...`}
-              onChange={(event) =>
-                setOptions((current) => ({ ...current, extraInstructions: event.target.value }))
-              }
-            />
-          </div>
-        ) : (
-          <div>
-            <Button size="xs" variant="ghost-muted" onClick={() => setShowExtraInstructions(true)}>
-              <T>+ Add extra instructions</T>
-            </Button>
-          </div>
-        )
-      ) : null}
-
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <Button
-          size="sm"
+          size={compact ? "sm" : "default"}
           disabled={!canLaunch || launching}
           onClick={() => {
             if (!canLaunch) return;
@@ -585,7 +573,7 @@ export function AsanaQuickRunCard({
         </Button>
 
         <Button
-          size="sm"
+          size={compact ? "sm" : "default"}
           variant="outline"
           disabled={!canLaunch || launching}
           onClick={() => {

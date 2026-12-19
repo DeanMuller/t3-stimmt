@@ -26,6 +26,7 @@ import {
   CheckCircle2Icon,
   CircleIcon,
   ExternalLinkIcon,
+  FolderIcon,
   MessageSquareIcon,
   SendIcon,
   XIcon,
@@ -172,78 +173,86 @@ export function AsanaTaskDetailPanel({
   };
 
   return (
-    <aside className="flex h-full min-h-0 w-full flex-col border-l border-border bg-background lg:w-[29rem] xl:w-[33rem] shrink-0">
-      <div className="flex items-start justify-between gap-2 border-b border-border px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
+    <aside className="flex h-full min-h-0 w-full shrink-0 flex-col border-l border-border bg-background lg:w-[30rem] xl:w-[34rem]">
+      <div className="flex flex-col gap-2 border-b border-border px-4 py-3">
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="min-w-0 flex-1 text-sm font-semibold leading-snug text-foreground">
+            <span>{displayTitle}</span>
             {displayKey ? (
-              <span className="font-mono text-xs text-muted-foreground">{displayKey}</span>
+              <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">
+                {displayKey}
+              </span>
             ) : null}
+          </h2>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Refresh task details`}
+              disabled={detailQuery.isPending}
+              onClick={detailQuery.refresh}
+            >
+              <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Open task in Asana`}
+              render={
+                <a href={activeTask.permalinkUrl} target="_blank" rel="noreferrer noopener" />
+              }
+            >
+              <ExternalLinkIcon className="size-3.5" />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Close task detail`}
+              onClick={onClose}
+            >
+              <XIcon className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        {activeTask.completed ||
+        activeTask.dueOn ||
+        activeTask.memberships.length > 0 ||
+        activeTask.tags.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
             {activeTask.completed ? (
               <Badge variant="success" size="sm">
                 <T>Completed</T>
               </Badge>
             ) : null}
-            {activeTask.dueOn ? (
-              <Badge variant="secondary" size="sm">
-                <CalendarIcon aria-hidden className="size-3" />
-                {activeTask.dueOn}
-              </Badge>
-            ) : null}
-          </div>
-          <h2 className="mt-1 text-sm font-semibold leading-snug text-foreground">
-            {displayTitle}
-          </h2>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={gt`Refresh task details`}
-            disabled={detailQuery.isPending}
-            onClick={detailQuery.refresh}
-          >
-            <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={gt`Open task in Asana`}
-            render={<a href={activeTask.permalinkUrl} target="_blank" rel="noreferrer noopener" />}
-          >
-            <ExternalLinkIcon className="size-3.5" />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={gt`Close task detail`}
-            onClick={onClose}
-          >
-            <XIcon className="size-3.5" />
-          </Button>
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
-        <div className="flex flex-col gap-4">
-          {activeTask.memberships.length > 0 || activeTask.tags.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {activeTask.memberships.map((membership) => (
-                <Badge key={membership.project.gid} variant="outline" size="sm">
+            {activeTask.memberships.map((membership) => (
+              <span key={membership.project.gid} className="inline-flex min-w-0 items-center gap-1">
+                <FolderIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70" />
+                <span className="truncate">
                   {membership.section
                     ? `${membership.project.name} · ${membership.section.name}`
                     : membership.project.name}
-                </Badge>
-              ))}
-              {activeTask.tags.map((tag) => (
-                <Badge key={tag.gid} variant="secondary" size="sm">
-                  {tag.name}
-                </Badge>
-              ))}
-            </div>
-          ) : null}
+                </span>
+              </span>
+            ))}
+            {activeTask.dueOn ? (
+              <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
+                <CalendarIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
+                {activeTask.dueOn}
+              </span>
+            ) : null}
+            {activeTask.tags.map((tag) => (
+              <Badge key={tag.gid} variant="secondary" size="sm">
+                {tag.name}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        <div className="flex flex-col gap-4">
           <AsanaQuickRunCard
             key={activeTask.gid}
             environmentId={environmentId}

@@ -40,10 +40,10 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
 import type { AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
 
-function dueBadgeVariant(dueOn: string, todayIso: string): "error" | "warning" | "secondary" {
-  if (dueOn < todayIso) return "error";
-  if (dueOn === todayIso) return "warning";
-  return "secondary";
+function dueDateTextClassName(dueOn: string, todayIso: string): string {
+  if (dueOn < todayIso) return "text-destructive";
+  if (dueOn === todayIso) return "text-warning";
+  return "text-muted-foreground";
 }
 
 interface AsanaTaskRowProps {
@@ -149,55 +149,37 @@ export function AsanaTaskRow({
   return (
     <div
       className={cn(
-        "group flex items-center gap-2 rounded-md px-2.5 py-2 transition-colors",
-        selected ? "bg-accent" : "hover:bg-accent/60",
+        "group flex items-center gap-2 rounded-md pr-2 transition-colors",
+        selected ? "bg-accent" : "hover:bg-accent/50",
       )}
     >
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(task.gid)}
-        className="flex min-w-0 flex-1 items-start gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-sm"
+        className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span className="mt-0.5 shrink-0">
           {task.completed ? (
             <CheckCircle2Icon aria-hidden className="size-4 text-success" />
           ) : (
-            <CircleIcon aria-hidden className="size-4 text-muted-foreground/70" />
+            <CircleIcon aria-hidden className="size-4 text-muted-foreground/60" />
           )}
         </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-2">
-            {displayKey ? (
-              <span className="shrink-0 font-mono text-xs text-muted-foreground">{displayKey}</span>
-            ) : null}
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-1.5">
             <span
               className={cn(
-                "truncate text-sm font-medium text-foreground",
+                "min-w-0 truncate text-sm text-foreground",
                 task.completed && "line-through opacity-70",
               )}
             >
               {displayTitle}
             </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            {primaryProject ? (
-              <span className="truncate max-w-56">
-                {primaryProject.name}
-                {primarySection ? ` · ${primarySection}` : ""}
+            {displayKey ? (
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                {displayKey}
               </span>
-            ) : null}
-            {task.dueOn ? (
-              <Badge variant={dueBadgeVariant(task.dueOn, todayIso)} size="sm">
-                <CalendarIcon aria-hidden className="size-3" />
-                {task.dueOn}
-              </Badge>
-            ) : null}
-            {resolvedProject ? (
-              <Badge variant="outline" size="sm">
-                <FolderGit2Icon aria-hidden className="size-3" />
-                {resolvedProject.title}
-              </Badge>
             ) : null}
             {matchedThread !== null ? (
               <Badge
@@ -220,16 +202,41 @@ export function AsanaTaskRow({
                 )}
               </Badge>
             ) : null}
+          </span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-2 overflow-hidden text-2xs text-muted-foreground">
+            {primaryProject ? (
+              <span className="min-w-0 truncate">
+                {primaryProject.name}
+                {primarySection ? ` · ${primarySection}` : ""}
+              </span>
+            ) : null}
+            {resolvedProject ? (
+              <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground/80">
+                <FolderGit2Icon aria-hidden className="size-3" />
+                <span className="max-w-36 truncate">{resolvedProject.title}</span>
+              </span>
+            ) : null}
             {task.numSubtasks > 0 ? (
-              <span className="inline-flex items-center gap-0.5 tabular-nums">
+              <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
                 <ListChecksIcon aria-hidden className="size-3" />
                 <T>
                   <Var>{task.numSubtasks}</Var>
                 </T>
               </span>
             ) : null}
-          </div>
-        </div>
+            {task.dueOn ? (
+              <span
+                className={cn(
+                  "ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums",
+                  dueDateTextClassName(task.dueOn, todayIso),
+                )}
+              >
+                <CalendarIcon aria-hidden className="size-3" />
+                {task.dueOn}
+              </span>
+            ) : null}
+          </span>
+        </span>
       </button>
 
       <div className="flex shrink-0 items-center gap-1">
