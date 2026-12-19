@@ -15,13 +15,13 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
-import { T, useGT, useLocale, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   CalendarIcon,
   ChevronDownIcon,
   CornerDownRightIcon,
-  MessageSquareIcon,
+  FolderGit2Icon,
   ListChecksIcon,
   CircleDashedIcon,
   PlayIcon,
@@ -47,8 +47,7 @@ interface AsanaTaskRowProps {
   readonly task: AsanaTaskSummary;
   readonly todayIso: string;
   readonly selected: boolean;
-  readonly showProject: boolean;
-  readonly commentCount: number | undefined;
+  readonly groupedByProject: boolean;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
   readonly matchedThread: AsanaThreadMatch<AsanaOverviewThread> | null;
@@ -71,8 +70,7 @@ export function AsanaTaskRow({
   task,
   todayIso,
   selected,
-  showProject,
-  commentCount,
+  groupedByProject,
   projects,
   projectMappings,
   matchedThread,
@@ -88,7 +86,6 @@ export function AsanaTaskRow({
   onOpenInDraft,
 }: AsanaTaskRowProps) {
   const gt = useGT();
-  const locale = useLocale();
   const [popoverOpen, setPopoverOpen] = useState(false);
 
   const working = matchedThread?.thread.working;
@@ -99,8 +96,8 @@ export function AsanaTaskRow({
     ? (projects.find((candidate) => candidate.id === matchedThread.thread.projectId) ?? null)
     : null;
   const resolvedProject = matchedProject?.project ?? matchedThreadProject;
-  const primaryProject = task.projects[0] ?? task.memberships[0]?.project;
-  const dueDate = task.dueOn ? new Date(task.dueOn + "T00:00:00") : null;
+  const primaryProject = task.projects[0] ?? null;
+  const primarySection = task.memberships[0]?.section?.name ?? null;
 
   const handleInstantRun = () => {
     if (matchedThread !== null) {
@@ -135,70 +132,75 @@ export function AsanaTaskRow({
   return (
     <div
       className={cn(
-        "@container/task flex min-h-16 items-center gap-1 border-b pr-4 @max-sm/list:pr-2.5",
-        selected
-          ? "relative bg-info/12 before:absolute before:inset-y-0 before:left-0 before:w-0.75 before:bg-info"
-          : "hover:bg-foreground/[0.035]",
+        "group @container/task flex items-center gap-2 rounded-md pr-2 transition-colors",
+        selected ? "bg-accent" : "hover:bg-accent/50",
       )}
     >
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(task.gid)}
-        className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 px-4 py-2.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring @max-sm/task:pr-1 @max-sm/task:pl-3"
+        className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <span
-          className={cn(
-            "line-clamp-2 text-sm leading-snug wrap-anywhere",
-            selected && "font-semibold",
-          )}
-        >
-          {displayTitle}
-        </span>
-        <span className="flex w-full min-w-0 items-center gap-2.5 overflow-hidden text-xs whitespace-nowrap text-muted-foreground empty:hidden">
-          {displayKey ? (
-            <span
-              className={cn(
-                "max-w-[50%] truncate font-mono text-2xs tabular-nums",
-                selected && "text-info-foreground",
-              )}
-            >
-              {displayKey}
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 truncate text-sm text-foreground @max-md/task:line-clamp-2 @max-md/task:whitespace-normal @max-md/task:wrap-anywhere">
+              {displayTitle}
             </span>
-          ) : null}
-          {task.dueOn && dueDate && Number.isFinite(dueDate.getTime()) ? (
-            <time
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 text-2xs tabular-nums",
-                dueDateTextClassName(task.dueOn, todayIso),
-              )}
-              dateTime={task.dueOn}
-            >
-              <CalendarIcon aria-hidden className="size-3" />
-              {dueDate.toLocaleDateString(locale, { month: "short", day: "numeric" })}
-            </time>
-          ) : null}
-          {commentCount ? (
-            <span className="inline-flex items-center gap-1 text-2xs tabular-nums">
-              <MessageSquareIcon aria-hidden className="size-3" />
-              {commentCount}
-            </span>
-          ) : null}
-          {task.numSubtasks > 0 ? (
-            <span className="inline-flex shrink-0 items-center gap-1 text-2xs tabular-nums">
-              <ListChecksIcon aria-hidden className="size-3" />
-              <T>
-                <Var>{task.numSubtasks}</Var>
-              </T>
-            </span>
-          ) : null}
-          {showProject && primaryProject ? (
-            <span className="truncate text-2xs">{primaryProject.name}</span>
-          ) : null}
+            {displayKey ? (
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground @max-md/task:hidden">
+                {displayKey}
+              </span>
+            ) : null}
+          </span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-2 overflow-hidden text-2xs text-muted-foreground">
+            {displayKey ? (
+              <span className="hidden shrink-0 font-mono tabular-nums @max-md/task:inline">
+                {displayKey}
+              </span>
+            ) : null}
+            {primaryProject && (!groupedByProject || primarySection) ? (
+              <span className="min-w-0 truncate @max-md/task:hidden">
+                {groupedByProject
+                  ? primarySection
+                  : [primaryProject.name, primarySection].filter(Boolean).join(" · ")}
+              </span>
+            ) : null}
+            {resolvedProject ? (
+              <span
+                className={cn(
+                  "inline-flex min-w-0 items-center gap-1 text-muted-foreground/80 @max-xs/task:hidden",
+                  task.dueOn && "@max-sm/task:hidden",
+                )}
+              >
+                <FolderGit2Icon aria-hidden className="size-3" />
+                <span className="min-w-0 max-w-36 truncate">{resolvedProject.title}</span>
+              </span>
+            ) : null}
+            {task.numSubtasks > 0 ? (
+              <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
+                <ListChecksIcon aria-hidden className="size-3" />
+                <T>
+                  <Var>{task.numSubtasks}</Var>
+                </T>
+              </span>
+            ) : null}
+            {task.dueOn ? (
+              <span
+                className={cn(
+                  "ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums",
+                  dueDateTextClassName(task.dueOn, todayIso),
+                )}
+              >
+                <CalendarIcon aria-hidden className="size-3" />
+                {task.dueOn}
+              </span>
+            ) : null}
+          </span>
         </span>
       </button>
 
-      <div className="flex shrink-0 items-center justify-end gap-1">
+      <div className="flex shrink-0 items-center justify-end gap-1 @md/task:min-w-41">
         <Button
           size="compact"
           variant={working ? "info-outline" : "outline"}
@@ -219,21 +221,18 @@ export function AsanaTaskRow({
                 ref={observeVisibleAnimation}
                 className="size-3.5 stroke-2 motion-safe:visible-animate-spin"
               />
-              <span className="@max-[26rem]/task:sr-only">{gt({
-                context: "thread status",
-              })`Working`}</span>
+              {gt({ context: "thread status" })`Working`}
               {environmentId && working.startedAt ? (
                 <span aria-hidden className="font-normal opacity-90">
                   <WorkingDuration environmentId={environmentId} startedAt={working.startedAt} />
                 </span>
               ) : null}
+              <ArrowUpRightIcon aria-hidden className="size-3.5 @max-xs/task:hidden" />
             </>
           ) : matchedThread?.thread.running ? (
             <>
               <ArrowUpRightIcon className="size-3" />
-              <span className="@max-xs/task:sr-only">
-                <T>Open</T>
-              </span>
+              <T>Open</T>
             </>
           ) : matchedThread ? (
             <>
@@ -245,58 +244,54 @@ export function AsanaTaskRow({
           ) : (
             <>
               <PlayIcon className="size-3" />
-              <span className="@max-xs/task:sr-only">
-                <T>Run</T>
-              </span>
+              <T>Run</T>
             </>
           )}
         </Button>
 
-        <div className="@max-[23rem]/task:hidden">
-          <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
-            <PopoverTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  disabled={matchedThread === null && projects.length === 0}
-                  aria-label={gt`Quick run options for ${{ title: task.name }}`}
-                />
-              }
-            >
-              <ChevronDownIcon className="size-3.5" />
-            </PopoverTrigger>
-            <PopoverPopup align="end" width="lg" padding="default">
-              <AsanaQuickRunCard
-                compact
-                environmentId={environmentId}
-                task={task}
-                projects={projects}
-                projectMappings={projectMappings}
-                matchedThread={matchedThread}
-                providers={providers}
-                settings={settings}
-                resolveDefaultModelSelection={resolveDefaultModelSelection}
-                launching={launching}
-                savingMapping={savingMapping}
-                onSaveMapping={onSaveMapping}
-                onOpenThread={async (threadId) => {
-                  setPopoverOpen(false);
-                  await onOpenThread(threadId);
-                }}
-                onQuickRun={async (runInput) => {
-                  const ok = await onQuickRun({ task, ...runInput });
-                  if (ok) setPopoverOpen(false);
-                  return ok;
-                }}
-                onOpenInDraft={async (draftInput) => {
-                  setPopoverOpen(false);
-                  await onOpenInDraft({ task, ...draftInput });
-                }}
+        <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+          <PopoverTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="outline"
+                disabled={matchedThread === null && projects.length === 0}
+                aria-label={gt`Quick run options for ${{ title: task.name }}`}
               />
-            </PopoverPopup>
-          </Popover>
-        </div>
+            }
+          >
+            <ChevronDownIcon className="size-3.5" />
+          </PopoverTrigger>
+          <PopoverPopup align="end" width="lg" padding="default">
+            <AsanaQuickRunCard
+              compact
+              environmentId={environmentId}
+              task={task}
+              projects={projects}
+              projectMappings={projectMappings}
+              matchedThread={matchedThread}
+              providers={providers}
+              settings={settings}
+              resolveDefaultModelSelection={resolveDefaultModelSelection}
+              launching={launching}
+              savingMapping={savingMapping}
+              onSaveMapping={onSaveMapping}
+              onOpenThread={async (threadId) => {
+                setPopoverOpen(false);
+                await onOpenThread(threadId);
+              }}
+              onQuickRun={async (runInput) => {
+                const ok = await onQuickRun({ task, ...runInput });
+                if (ok) setPopoverOpen(false);
+                return ok;
+              }}
+              onOpenInDraft={async (draftInput) => {
+                setPopoverOpen(false);
+                await onOpenInDraft({ task, ...draftInput });
+              }}
+            />
+          </PopoverPopup>
+        </Popover>
       </div>
     </div>
   );

@@ -52,7 +52,6 @@ export const AsanaTaskSummary = Schema.Struct({
   permalinkUrl: Schema.String,
   notes: Schema.String,
   assigneeSectionName: Schema.NullOr(Schema.String),
-  status: Schema.optional(AsanaTag),
   projects: Schema.Array(AsanaProjectRef),
   memberships: Schema.Array(AsanaMembership),
   tags: Schema.Array(AsanaTag),

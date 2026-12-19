@@ -81,10 +81,6 @@ interface AsanaQuickRunCardProps {
   readonly launching: boolean;
   readonly savingMapping: boolean;
   readonly compact?: boolean | undefined;
-  readonly collapsed?: boolean;
-  readonly onToggleCollapsed?: () => void;
-  readonly initialInstructions?: string | undefined;
-  readonly onInstructionsChange?: (text: string) => void;
   readonly onSaveMapping?: (asanaProjectGid: string, projectId: ProjectId) => Promise<void>;
   readonly onOpenThread?: (threadId: ThreadId) => Promise<void>;
   readonly onQuickRun: (input: Omit<AsanaQuickRunInput, "task">) => Promise<boolean>;
@@ -103,10 +99,6 @@ export function AsanaQuickRunCard({
   launching,
   savingMapping,
   compact = false,
-  collapsed = false,
-  onToggleCollapsed,
-  initialInstructions,
-  onInstructionsChange,
   onSaveMapping,
   onOpenThread,
   onQuickRun,
@@ -125,10 +117,8 @@ export function AsanaQuickRunCard({
   const [envMode, setEnvMode] = useState<AsanaQuickRunEnvMode>("worktree");
   const [modelSelectionOverride, setModelSelectionOverride] = useState<ModelSelection | null>(null);
   const [runtimeModeOverride, setRuntimeModeOverride] = useState<RuntimeMode | null>(null);
-  const [options, setOptions] = useState<AsanaQuickRunOptions>({
-    ...DEFAULT_ASANA_QUICK_RUN_OPTIONS,
-    extraInstructions: initialInstructions ?? "",
-  });
+  const [options, setOptions] = useState<AsanaQuickRunOptions>(DEFAULT_ASANA_QUICK_RUN_OPTIONS);
+  const [collapsed, setCollapsed] = useState(false);
 
   const continuingExisting =
     matchedThread !== null && (targetModeOverride ?? "continue") === "continue";
@@ -320,13 +310,11 @@ export function AsanaQuickRunCard({
       {continuingRunning && !hasFollowUpActions ? (
         <ArrowUpRightIcon className="size-3.5" />
       ) : continuingExisting ? (
-        <CornerDownRightIcon className="size-3.5 @max-[19rem]/run:hidden" />
+        <CornerDownRightIcon className="size-3.5" />
       ) : (
         <PlayIcon className="size-3.5" />
       )}
-      <span className="min-w-0 wrap-anywhere @max-[19rem]/run:text-xs">
-        {launching ? gt`Starting…` : actionLabel}
-      </span>
+      <span>{launching ? gt`Starting…` : actionLabel}</span>
     </Button>
   );
   const heading = continuingExisting ? <T>Continue thread</T> : <T>Quick run</T>;
@@ -354,16 +342,16 @@ export function AsanaQuickRunCard({
           type="button"
           className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left text-sm font-semibold focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           aria-expanded={!collapsed}
-          onClick={onToggleCollapsed}
+          onClick={() => setCollapsed(!collapsed)}
         >
           {collapsed ? (
             <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           ) : (
             <ChevronDownIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           )}
-          <span className="min-w-0 wrap-anywhere @min-[24rem]/run:shrink-0">{heading}</span>
+          <span className="shrink-0">{heading}</span>
           {collapsed && summary ? (
-            <span className="ml-1 min-w-0 truncate border-l pl-3 text-xs font-normal text-muted-foreground @max-[24rem]/run:hidden">
+            <span className="ml-1 truncate border-l pl-3 text-xs font-normal text-muted-foreground">
               {summary}
             </span>
           ) : null}
@@ -416,8 +404,7 @@ export function AsanaQuickRunCard({
   );
   const cardClass = cn(
     "@container/run flex min-w-0 flex-col gap-3",
-    !compact &&
-      "rounded-xl border border-border/80 bg-card/40 p-3.5 @max-[24rem]/detail:gap-2.5 @max-[24rem]/detail:p-2.5",
+    !compact && "rounded-xl border border-border/80 bg-card/40 p-3.5 sm:p-4",
   );
   if (collapsed) return <div className={cardClass}>{header}</div>;
 
@@ -430,22 +417,17 @@ export function AsanaQuickRunCard({
             <AsanaThreadLink thread={matchedThread.thread} onOpenThread={onOpenThread} />
           ) : null}
           <ToggleGroup
-            className="max-w-full"
             value={[continuingExisting ? "continue" : "new"]}
             onValueChange={(next) => {
               const picked = next[0];
               if (picked === "continue" || picked === "new") setTargetModeOverride(picked);
             }}
           >
-            <ToggleGroupItem value="continue" className="shrink">
-              <span className="truncate @max-[19rem]/run:text-xs">
-                <T>Continue existing</T>
-              </span>
+            <ToggleGroupItem value="continue">
+              <T>Continue existing</T>
             </ToggleGroupItem>
-            <ToggleGroupItem value="new" className="shrink">
-              <span className="truncate @max-[19rem]/run:text-xs">
-                <T>Start new thread</T>
-              </span>
+            <ToggleGroupItem value="new">
+              <T>Start new thread</T>
             </ToggleGroupItem>
           </ToggleGroup>
           {continuingRunning ? (
@@ -492,7 +474,6 @@ export function AsanaQuickRunCard({
           onChange={(event) => {
             const extraInstructions = event.currentTarget.value;
             setOptions((current) => ({ ...current, extraInstructions }));
-            onInstructionsChange?.(extraInstructions);
           }}
         />
         {!continuingExisting ? (
@@ -592,10 +573,8 @@ export function AsanaQuickRunCard({
       </div>
 
       {worktreeProject && worktreeBase && environmentId ? (
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="@max-[20rem]/run:sr-only">
-            <Label htmlFor={baseBranchId}>{gt`Base branch`}</Label>
-          </div>
+        <div className="flex min-w-0 items-center gap-3">
+          <Label htmlFor={baseBranchId}>{gt`Base branch`}</Label>
           <div className="min-w-0 flex-1">
             <WorktreeBaseBranchPicker
               key={projectKey}
@@ -663,11 +642,8 @@ export function AsanaQuickRunCard({
             label={gt`Draft a reply in the T3 thread without posting it to Asana.`}
             render={<Label htmlFor={writeResponseId} className="cursor-pointer" />}
           >
-            <AsanaIcon
-              aria-hidden
-              className="size-4 text-destructive-foreground @max-[19rem]/run:hidden"
-            />
-            <span className="text-sm @max-[19rem]/run:text-xs">
+            <AsanaIcon aria-hidden className="size-4 text-destructive-foreground" />
+            <span className="text-sm">
               <T>Draft Asana reply</T>
             </span>
           </SharedTooltipTrigger>
@@ -690,10 +666,8 @@ export function AsanaQuickRunCard({
             void onOpenInDraft(launchInput);
           }}
         >
-          <SquarePenIcon className="size-3.5 @max-[19rem]/run:hidden" />
-          <span className="min-w-0 wrap-anywhere @max-[19rem]/run:text-xs">
-            <T>Open in draft</T>
-          </span>
+          <SquarePenIcon className="size-3.5" />
+          <T>Open in draft</T>
         </Button>
         {runButton}
       </div>
