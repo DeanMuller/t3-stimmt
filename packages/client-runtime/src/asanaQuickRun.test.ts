@@ -177,6 +177,7 @@ describe("asanaQuickRun", () => {
     );
     expect(threadTitleMatchesFingerprint("MI-5670: unrelated task", "MI-567")).toBeNull();
     expect(threadTitleMatchesFingerprint("XMI-567: unrelated task", "MI-567")).toBeNull();
+    expect(threadTitleMatchesFingerprint("Fix header (MI-567)", "MI-567")).toBe("contains");
 
     const p1 = ProjectId.make("p-123");
     const settledMatch = findMatchingAsanaThread({

@@ -10,7 +10,11 @@ import {
   type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import {
+  resolveThreadWorkingStartedAt,
+  threadRuntimeIsActive,
+} from "@t3tools/client-runtime/state/models";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentProject,
@@ -54,7 +58,13 @@ export type AsanaQuickRunEnvMode = "worktree" | "local";
 
 export const ASANA_OLDER_SETTLED_SEARCH_CUTOFF = IsoDateTime.make("9999-12-31T23:59:59.999Z");
 
-export function toAsanaMatchableThread(shell: EnvironmentThreadShell): AsanaMatchableThread {
+export interface AsanaOverviewThread extends AsanaMatchableThread {
+  readonly working: { readonly startedAt: string | null } | null;
+}
+
+export function toAsanaMatchableThread(shell: EnvironmentThreadShell): AsanaOverviewThread {
+  const status = resolveThreadListStatus(shell);
+  const working = status === "working" || status === "preparing";
   return {
     id: shell.id,
     projectId: shell.projectId,
@@ -62,7 +72,8 @@ export function toAsanaMatchableThread(shell: EnvironmentThreadShell): AsanaMatc
     updatedAt: shell.updatedAt,
     archivedAt: shell.archivedAt,
     settled: shell.settledOverride === "settled",
-    running: threadRuntimeIsActive(shell.runtime),
+    running: working || threadRuntimeIsActive(shell.runtime),
+    working: working ? { startedAt: resolveThreadWorkingStartedAt(shell) } : null,
     branch: shell.branch,
   };
 }

@@ -21,6 +21,7 @@ import {
   ListFilterIcon,
   SearchIcon,
   SettingsIcon,
+  XIcon,
 } from "lucide-react";
 import { Fragment, useEffect, useEffectEvent, useState } from "react";
 
@@ -185,6 +186,7 @@ export function AsanaPage() {
 
   const [workspaceOverride, setWorkspaceOverride] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [workingOnly, setWorkingOnly] = useState(false);
   const [asanaProjectFilter, setAsanaProjectFilter] = useState<string>(ALL_PROJECTS_FILTER);
   const [groupBy, setGroupBy] = useState<GroupByMode>("project");
   const [sortBy, setSortBy] = useState<SortMode>("project");
@@ -246,14 +248,17 @@ export function AsanaPage() {
     .map(toAsanaMatchableThread);
   const projectMappings = connection?.projectMappings ?? {};
 
-  const matchedThreadForTask = (task: AsanaTaskSummary) => {
-    const matchedProject = matchAsanaTaskProject(task, environmentProjects, projectMappings);
-    return findMatchingAsanaThread({
-      task,
-      threads: environmentThreads,
-      preferredProjectId: matchedProject?.project.id,
-    });
-  };
+  const matches = new Map(
+    allTasks.map((task) => {
+      const matchedProject = matchAsanaTaskProject(task, environmentProjects, projectMappings);
+      const match = findMatchingAsanaThread({
+        task,
+        threads: environmentThreads,
+        preferredProjectId: matchedProject?.project.id,
+      });
+      return [task.gid, match] as const;
+    }),
+  );
 
   const asanaProjectOptions = (() => {
     const map = new Map<string, string>();
@@ -268,7 +273,7 @@ export function AsanaPage() {
   })();
 
   const queryNormalized = searchQuery.trim().toLowerCase();
-  const filteredTasks = sortTasks(
+  const matchingTasks = sortTasks(
     allTasks.filter((task) => {
       if (
         asanaProjectFilter !== ALL_PROJECTS_FILTER &&
@@ -292,6 +297,8 @@ export function AsanaPage() {
     sortBy,
   );
 
+  const workingTasks = matchingTasks.filter((task) => matches.get(task.gid)?.thread.working);
+  const filteredTasks = workingOnly ? workingTasks : matchingTasks;
   const grouped = groupTasks(
     filteredTasks,
     groupBy,
@@ -326,6 +333,7 @@ export function AsanaPage() {
   const handleWorkspaceChange = async (workspaceGid: string | null) => {
     if (!workspaceGid || environmentId === null) return;
     setWorkspaceOverride(workspaceGid);
+    setWorkingOnly(false);
     setAsanaProjectFilter(ALL_PROJECTS_FILTER);
     await setConfig({
       environmentId,
@@ -399,6 +407,7 @@ export function AsanaPage() {
                     if (value) {
                       setSelectedEnvironmentOverride(value as EnvironmentId);
                       setSelectedTaskGid(null);
+                      setWorkingOnly(false);
                     }
                   }}
                 >
@@ -543,26 +552,44 @@ export function AsanaPage() {
                 </Empty>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <InputGroup className="min-w-52 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
-                      <InputGroupAddon>
-                        <SearchIcon aria-hidden />
-                      </InputGroupAddon>
-                      <InputGroupInput
-                        type="text"
-                        role="searchbox"
-                        value={searchQuery}
-                        aria-label={gt`Search assigned Asana tasks`}
-                        placeholder={gt`Search assigned tasks, IDs, projects...`}
-                        onChange={(event) => setSearchQuery(event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape" && searchQuery.length > 0) {
-                            event.stopPropagation();
-                            setSearchQuery("");
-                          }
-                        }}
-                      />
-                    </InputGroup>
+                  <div className="@container/tools flex flex-wrap items-center gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2 @max-[31rem]/tools:basis-full">
+                      <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
+                        <InputGroupAddon>
+                          <SearchIcon aria-hidden />
+                        </InputGroupAddon>
+                        <InputGroupInput
+                          type="text"
+                          role="searchbox"
+                          value={searchQuery}
+                          aria-label={gt`Search assigned Asana tasks`}
+                          placeholder={gt`Search assigned tasks, IDs, projects...`}
+                          onChange={(event) => setSearchQuery(event.currentTarget.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape" && searchQuery.length > 0) {
+                              event.stopPropagation();
+                              setSearchQuery("");
+                            }
+                          }}
+                        />
+                      </InputGroup>
+
+                      {workingOnly || workingTasks.length > 0 ? (
+                        <Button
+                          variant={workingOnly ? "info-outline" : "outline"}
+                          aria-pressed={workingOnly}
+                          aria-description={gt`Show only tasks with working threads`}
+                          onClick={() => setWorkingOnly(!workingOnly)}
+                        >
+                          <span
+                            aria-hidden
+                            className="mx-0.5 size-1.5 rounded-full bg-info ring-3 ring-info/10"
+                          />
+                          <span className="tabular-nums">{gt`${{ count: workingTasks.length }} working`}</span>
+                          {workingOnly ? <XIcon aria-hidden className="size-3.5" /> : null}
+                        </Button>
+                      ) : null}
+                    </div>
 
                     <Menu>
                       <MenuTrigger
@@ -570,7 +597,7 @@ export function AsanaPage() {
                         render={<Button variant="outline" />}
                       >
                         <ArrowDownUpIcon aria-hidden className="size-4" />
-                        <span>
+                        <span className="@max-[42rem]/tools:sr-only">
                           <T>Sort</T>
                         </span>
                       </MenuTrigger>
@@ -613,7 +640,7 @@ export function AsanaPage() {
                         render={<Button variant="outline" />}
                       >
                         <ListFilterIcon aria-hidden className="size-4" />
-                        <span>
+                        <span className="@max-[42rem]/tools:sr-only">
                           <T>Filters</T>
                         </span>
                         {activeFilterCount > 0 ? (
@@ -673,10 +700,12 @@ export function AsanaPage() {
                         render={<Button variant="outline" />}
                       >
                         <LayersIcon aria-hidden className="size-4" />
-                        <span>{groupBy === "project" ? <T>By project</T> : <T>By section</T>}</span>
+                        <span className="@max-[42rem]/tools:sr-only">
+                          {groupBy === "project" ? <T>By project</T> : <T>By section</T>}
+                        </span>
                         <ChevronDownIcon
                           aria-hidden
-                          className="size-3.5 text-muted-foreground/70"
+                          className="size-3.5 text-muted-foreground/70 @max-[42rem]/tools:hidden"
                         />
                       </MenuTrigger>
                       <MenuPopup align="end" side="bottom">
@@ -717,14 +746,20 @@ export function AsanaPage() {
                           <SearchIcon className="size-5" />
                         </EmptyMedia>
                         <EmptyTitle>
-                          {queryNormalized || asanaProjectFilter !== ALL_PROJECTS_FILTER ? (
+                          {workingOnly ? (
+                            <T>No matching threads are working</T>
+                          ) : queryNormalized || asanaProjectFilter !== ALL_PROJECTS_FILTER ? (
                             <T>No matching Asana tasks</T>
                           ) : (
                             <T>No open tasks assigned to you</T>
                           )}
                         </EmptyTitle>
                         <EmptyDescription>
-                          {queryNormalized || asanaProjectFilter !== ALL_PROJECTS_FILTER ? (
+                          {workingOnly ? (
+                            <InlineButton onClick={() => setWorkingOnly(false)}>
+                              <T>Clear working filter</T>
+                            </InlineButton>
+                          ) : queryNormalized || asanaProjectFilter !== ALL_PROJECTS_FILTER ? (
                             <T>Try clearing your search or project filter.</T>
                           ) : (
                             <T>Tasks assigned to you in Asana will appear here live.</T>
@@ -760,7 +795,7 @@ export function AsanaPage() {
                                   groupedByProject={groupBy === "project"}
                                   projects={environmentProjects}
                                   projectMappings={projectMappings}
-                                  matchedThread={matchedThreadForTask(task)}
+                                  matchedThread={matches.get(task.gid) ?? null}
                                   providers={quickRun.providers}
                                   settings={quickRun.settings}
                                   resolveDefaultModelSelection={
@@ -797,7 +832,7 @@ export function AsanaPage() {
             viewer={connection?.user ?? null}
             projects={environmentProjects}
             projectMappings={projectMappings}
-            matchedThread={matchedThreadForTask(selectedTask)}
+            matchedThread={matches.get(selectedTask.gid) ?? null}
             providers={quickRun.providers}
             settings={quickRun.settings}
             resolveDefaultModelSelection={quickRun.resolveDefaultModelSelection}

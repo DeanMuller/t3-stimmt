@@ -75,14 +75,18 @@ export function threadTitleMatchesFingerprint(
   title: string,
   fingerprintId: string,
 ): "prefix" | "contains" | null {
-  const trimmedTitle = title.trim();
   const key = fingerprintId.trim();
-  if (!trimmedTitle || !key) return null;
-  const escaped = escapeRegExp(key);
-  const prefixPattern = new RegExp(`^${escaped}(?:$|[^A-Z0-9])`, "i");
-  if (prefixPattern.test(trimmedTitle)) return "prefix";
-  const tokenPattern = new RegExp(`(?:^|[^A-Z0-9])${escaped}(?:$|[^A-Z0-9])`, "i");
-  return tokenPattern.test(trimmedTitle) ? "contains" : null;
+  return key ? makeFingerprintMatcher(key)(title) : null;
+}
+
+// The overview checks every candidate thread for each open task on a status change.
+function makeFingerprintMatcher(key: string) {
+  const token = new RegExp(`(^|[^A-Z0-9])${escapeRegExp(key)}(?:$|[^A-Z0-9])`, "i");
+  return (title: string): "prefix" | "contains" | null => {
+    const match = token.exec(title.trim());
+    if (!match) return null;
+    return match[1] === "" ? "prefix" : "contains";
+  };
 }
 
 /**
@@ -97,6 +101,7 @@ export function findMatchingAsanaThread<T extends AsanaMatchableThread>(input: {
 }): AsanaThreadMatch<T> | null {
   const fingerprintId = asanaTaskDisplayKey(input.task);
   if (!fingerprintId) return null;
+  const matchTitle = makeFingerprintMatcher(fingerprintId);
 
   let best: {
     readonly thread: T;
@@ -106,7 +111,7 @@ export function findMatchingAsanaThread<T extends AsanaMatchableThread>(input: {
 
   for (const thread of input.threads) {
     if (thread.archivedAt !== null) continue;
-    const matchKind = threadTitleMatchesFingerprint(thread.title, fingerprintId);
+    const matchKind = matchTitle(thread.title);
     if (matchKind === null) continue;
 
     let score = 0;

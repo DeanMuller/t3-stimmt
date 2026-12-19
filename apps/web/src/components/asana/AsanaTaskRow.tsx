@@ -26,17 +26,18 @@ import {
   CornerDownRightIcon,
   FolderGit2Icon,
   ListChecksIcon,
-  MessageSquareIcon,
+  CircleDashedIcon,
   PlayIcon,
 } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { Badge } from "../ui/badge";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+import { WorkingDuration } from "../WorkingDuration";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
-import type { AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
+import type { AsanaOverviewThread, AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
 
 function dueDateTextClassName(dueOn: string, todayIso: string): string {
   if (dueOn < todayIso) return "text-destructive";
@@ -52,7 +53,7 @@ interface AsanaTaskRowProps {
   readonly groupedByProject: boolean;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
-  readonly matchedThread: AsanaThreadMatch | null;
+  readonly matchedThread: AsanaThreadMatch<AsanaOverviewThread> | null;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settings: UnifiedSettings;
   readonly resolveDefaultModelSelection: (
@@ -106,6 +107,7 @@ export function AsanaTaskRow({
   const gt = useGT();
   const [popoverOpen, setPopoverOpen] = useState(false);
 
+  const working = matchedThread?.thread.working;
   const displayKey = asanaTaskDisplayKey(task);
   const displayTitle = asanaTaskDisplayTitle(task);
   const matchedProject = matchAsanaTaskProject(task, projects, projectMappings);
@@ -169,29 +171,6 @@ export function AsanaTaskRow({
                 {displayKey}
               </span>
             ) : null}
-            {matchedThread !== null ? (
-              <span className="contents @max-md/task:hidden">
-                <Badge
-                  variant={
-                    matchedThread.thread.running
-                      ? "info"
-                      : matchedThread.thread.settled
-                        ? "outline"
-                        : "secondary"
-                  }
-                  size="sm"
-                >
-                  <MessageSquareIcon aria-hidden className="size-3" />
-                  {matchedThread.thread.running ? (
-                    <T>Running</T>
-                  ) : matchedThread.thread.settled ? (
-                    <T>Settled thread</T>
-                  ) : (
-                    <T>Active thread</T>
-                  )}
-                </Badge>
-              </span>
-            ) : null}
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-2 overflow-hidden text-2xs text-muted-foreground">
             {displayKey ? (
@@ -207,7 +186,12 @@ export function AsanaTaskRow({
               </span>
             ) : null}
             {resolvedProject ? (
-              <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground/80 @max-xs/task:hidden">
+              <span
+                className={cn(
+                  "inline-flex min-w-0 items-center gap-1 text-muted-foreground/80 @max-xs/task:hidden",
+                  task.dueOn && "@max-sm/task:hidden",
+                )}
+              >
                 <FolderGit2Icon aria-hidden className="size-3" />
                 <span className="min-w-0 max-w-36 truncate">{resolvedProject.title}</span>
               </span>
@@ -235,10 +219,10 @@ export function AsanaTaskRow({
         </span>
       </button>
 
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center justify-end gap-1 @md/task:min-w-41">
         <Button
-          size="xs"
-          variant="outline"
+          size="compact"
+          variant={working ? "info-outline" : "outline"}
           disabled={launching || (matchedThread === null && projects.length === 0)}
           aria-label={
             matchedThread?.thread.running
@@ -249,7 +233,22 @@ export function AsanaTaskRow({
           }
           onClick={handleInstantRun}
         >
-          {matchedThread?.thread.running ? (
+          {working ? (
+            <>
+              <CircleDashedIcon
+                aria-hidden
+                ref={observeVisibleAnimation}
+                className="size-3.5 stroke-2 motion-safe:visible-animate-spin"
+              />
+              {gt({ context: "thread status" })`Working`}
+              {environmentId && working.startedAt ? (
+                <span aria-hidden className="font-normal opacity-90">
+                  <WorkingDuration environmentId={environmentId} startedAt={working.startedAt} />
+                </span>
+              ) : null}
+              <ArrowUpRightIcon aria-hidden className="size-3.5 @max-xs/task:hidden" />
+            </>
+          ) : matchedThread?.thread.running ? (
             <>
               <ArrowUpRightIcon className="size-3" />
               <T>Open</T>
@@ -257,7 +256,7 @@ export function AsanaTaskRow({
           ) : matchedThread ? (
             <>
               <CornerDownRightIcon className="size-3" />
-              <span className="@max-md/task:sr-only">
+              <span className="@max-xs/task:sr-only">
                 <T>Continue</T>
               </span>
             </>
@@ -273,7 +272,7 @@ export function AsanaTaskRow({
           <PopoverTrigger
             render={
               <Button
-                size="icon-xs"
+                size="icon-sm"
                 variant="outline"
                 disabled={matchedThread === null && projects.length === 0}
                 aria-label={gt`Quick run options for ${{ title: task.name }}`}
