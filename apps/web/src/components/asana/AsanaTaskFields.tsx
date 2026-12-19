@@ -96,7 +96,7 @@ export function AsanaAvatar({
 
 export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }) {
   const { task, assignee, dependencies = [], customFields = [] } = detail;
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const locale = useLocale();
   const due = task.dueAt ?? (task.dueOn ? task.dueOn + "T00:00:00" : null);
   const projects = task.projects.length
