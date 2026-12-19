@@ -1,5 +1,18 @@
 # Release Runbook
 
+## T3 Stimmt for Apple Silicon
+
+The fork uses [Prepare T3 Stimmt for macOS](../../.github/workflows/stimmt-macos.yml) on `DeanMuller/t3-stimmt`. It runs manually on `main` and only produces a build artifact. The rest of this runbook covers upstream releases.
+
+1. Enable Actions on the fork. Create a `stimmt-macos` environment restricted to `main`. Set `CSC_LINK` (base64 Developer ID Application certificate and private key in a .p12), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (raw App Store Connect .p8), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` as environment secrets. Use the same Apple signing identity across releases. The fork uses its own bundle ID and omits the upstream team's passkey entitlements.
+2. Merge any desired upstream changes into the fork first. Run the workflow with a higher stable version such as `1.0.1`. Download and extract its artifact. Check the build before publishing. The fork shares T3 Code's production data paths, so quit the other app before testing.
+3. When ready, create a GitHub release on the fork for the workflow's exact commit, tagged `v1.0.1` for that example. Upload the individual DMG, ZIP, blockmaps and `latest-mac.yml` unchanged. Publish it as the latest stable release.
+4. Install the first signed DMG manually. With the stable channel selected, use **Check for Updates** on that installation after publishing the next version. The sidebar should offer the newer fork version. Development builds skip desktop updates.
+
+This workflow only covers the desktop app and its bundled server. It does not publish standalone server or CLI packages.
+
+## Upstream T3 Code
+
 Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
 
 ## Channels and triggers

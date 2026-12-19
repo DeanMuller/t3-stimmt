@@ -365,6 +365,36 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("packages T3 Stimmt with its own Mac identity and stable update feed", () =>
+    Effect.gen(function* () {
+      const release = yield* createBuildConfig("mac", "dmg", "1.2.3", true, false, undefined, {
+        entitlementsPath: "entitlements.mac.plist",
+      });
+      assert.equal(release.appId, "io.github.deanmuller.t3-stimmt");
+      assert.equal(release.productName, "T3 Stimmt");
+      assert.equal(release.artifactName, "T3-Stimmt-${version}-${arch}.${ext}");
+      assert.isTrue(release.forceCodeSigning);
+      assert.deepStrictEqual(release.publish, [
+        { provider: "github", owner: "DeanMuller", repo: "t3-stimmt", releaseType: "release" },
+      ]);
+      const mac = release.mac as Record<string, unknown>;
+      assert.deepStrictEqual(mac.target, ["dmg", "zip"]);
+      assert.equal(mac.entitlements, "entitlements.mac.plist");
+      assert.isUndefined(mac.provisioningProfile);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              GITHUB_REPOSITORY: "pingdotgg/t3code",
+              T3CODE_DESKTOP_UPDATE_REPOSITORY: "DeanMuller/t3-stimmt",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>
