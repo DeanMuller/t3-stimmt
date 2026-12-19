@@ -6,6 +6,8 @@ import {
   asanaTaskDisplayTitle,
   asanaThreadTitle,
   buildAsanaQuickRunPrompt,
+  createAsanaProjectMatcher,
+  createAsanaThreadIndex,
   findMatchingAsanaThread,
   hasAsanaFollowUpActions,
   matchAsanaTaskProject,
@@ -239,5 +241,89 @@ describe("asanaQuickRun", () => {
       ],
     });
     expect(runningWins?.thread.id).toBe("t-running");
+  });
+
+  it("matches projects and threads identically through pre-built indexes", () => {
+    const p1 = ProjectId.make("p-gw");
+    const p2 = ProjectId.make("p-ts");
+    const projects = [
+      { id: p1, title: "gartenwelt", workspaceRoot: "/code/gartenwelt" },
+      { id: p2, title: "tersteege", workspaceRoot: "/code/tersteege" },
+      {
+        id: ProjectId.make("p-scratch"),
+        title: "gartenwelt",
+        workspaceRoot: "/tmp",
+        isScratch: true,
+      },
+    ];
+    const mappings = { "proj-mapped": p2 };
+    const projectMatcher = createAsanaProjectMatcher(projects, mappings);
+
+    const tasks = [
+      sampleTask,
+      { ...sampleTask, gid: "t-mapped", projects: [{ gid: "proj-mapped", name: "Gartenwelt" }] },
+      { ...sampleTask, gid: "t-multi", customId: "A-B-12", name: "A-B-12: Multi hyphen key" },
+      { ...sampleTask, gid: "t-plain", customId: "TASK99", name: "TASK99: Plain alphanumeric key" },
+    ];
+    const threads = [
+      {
+        id: ThreadId.make("t-1"),
+        projectId: p1,
+        title: "GW-1274: Improve checkout",
+        updatedAt: "2026-12-19T12:00:00.000Z",
+        archivedAt: null,
+        settled: false,
+        running: true,
+      },
+      {
+        id: ThreadId.make("t-2"),
+        projectId: p2,
+        title: "Follow up on A-B-12 today",
+        updatedAt: "2026-12-19T11:00:00.000Z",
+        archivedAt: null,
+        settled: true,
+        running: false,
+      },
+      {
+        id: ThreadId.make("t-3"),
+        projectId: p1,
+        title: "TASK99: Handle export",
+        updatedAt: "2026-12-19T10:00:00.000Z",
+        archivedAt: null,
+        settled: false,
+        running: false,
+      },
+      {
+        id: ThreadId.make("t-archived"),
+        projectId: p1,
+        title: "GW-1274: Archived duplicate",
+        updatedAt: "2026-12-19T15:00:00.000Z",
+        archivedAt: "2026-12-19T16:00:00.000Z",
+        settled: true,
+        running: false,
+      },
+    ];
+    const threadIndex = createAsanaThreadIndex(threads);
+
+    for (const task of tasks) {
+      const expectedProject = matchAsanaTaskProject(task, projects, mappings);
+      const indexedProject = projectMatcher.match(task);
+      expect(indexedProject).toEqual(expectedProject);
+
+      const expectedThread = findMatchingAsanaThread({
+        task,
+        threads,
+        preferredProjectId: expectedProject?.project.id,
+      });
+      const indexedThread = threadIndex.findMatch({
+        task,
+        preferredProjectId: indexedProject?.project.id,
+      });
+      expect(indexedThread).toEqual(expectedThread);
+      // Repeated lookup returns stable reference
+      expect(threadIndex.findMatch({ task, preferredProjectId: indexedProject?.project.id })).toBe(
+        indexedThread,
+      );
+    }
   });
 });

@@ -1,47 +1,68 @@
 import DOMPurify from "dompurify";
 
+const MAX_SANITIZED_CACHE_ENTRIES = 200;
+const sanitizedHtmlCache = new Map<string, string | null>();
+
+const SANITIZE_CONFIG = {
+  RETURN_DOM_FRAGMENT: true as const,
+  ALLOWED_TAGS: [
+    "p",
+    "br",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "del",
+    "a",
+    "pre",
+    "code",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "h1",
+    "h2",
+    "h3",
+    "hr",
+  ],
+  ALLOWED_ATTR: ["href"],
+  ALLOW_DATA_ATTR: false,
+  ALLOW_ARIA_ATTR: false,
+};
+
 function sanitizeAsanaHtml(html: string): string | null {
-  const fragment = DOMPurify.sanitize(html, {
-    RETURN_DOM_FRAGMENT: true,
-    ALLOWED_TAGS: [
-      "p",
-      "br",
-      "strong",
-      "b",
-      "em",
-      "i",
-      "u",
-      "s",
-      "del",
-      "a",
-      "pre",
-      "code",
-      "ul",
-      "ol",
-      "li",
-      "blockquote",
-      "h1",
-      "h2",
-      "h3",
-      "hr",
-    ],
-    ALLOWED_ATTR: ["href"],
-    ALLOW_DATA_ATTR: false,
-    ALLOW_ARIA_ATTR: false,
-  });
-  if (!fragment.textContent?.trim()) return null;
-  for (const link of fragment.querySelectorAll("a")) {
-    const url = URL.parse(link.getAttribute("href") ?? "");
-    if (url?.protocol !== "https:" && url?.protocol !== "http:") {
-      link.replaceWith(...link.childNodes);
-      continue;
-    }
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
+  const cached = sanitizedHtmlCache.get(html);
+  if (cached !== undefined) {
+    sanitizedHtmlCache.delete(html);
+    sanitizedHtmlCache.set(html, cached);
+    return cached;
   }
-  const container = document.createElement("div");
-  container.append(fragment);
-  return container.innerHTML.trim();
+
+  const fragment = DOMPurify.sanitize(html, SANITIZE_CONFIG);
+  let result: string | null = null;
+  if (fragment.textContent?.trim()) {
+    for (const link of fragment.querySelectorAll("a")) {
+      const url = URL.parse(link.getAttribute("href") ?? "");
+      if (url?.protocol !== "https:" && url?.protocol !== "http:") {
+        link.replaceWith(...link.childNodes);
+        continue;
+      }
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+    const container = document.createElement("div");
+    container.append(fragment);
+    result = container.innerHTML.trim() || null;
+  }
+
+  if (sanitizedHtmlCache.size >= MAX_SANITIZED_CACHE_ENTRIES) {
+    const oldest = sanitizedHtmlCache.keys().next().value;
+    if (oldest !== undefined) sanitizedHtmlCache.delete(oldest);
+  }
+  sanitizedHtmlCache.set(html, result);
+  return result;
 }
 
 export function AsanaRichText({

@@ -348,4 +348,179 @@ describe("AsanaService", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect(
+    "deduplicates concurrent reads, caches viewer/tasks/detail, skips 0-subtask and inline dependency calls, and honors forceRefresh/invalidation",
+    () => {
+      const counts = new Map<string, number>();
+      const bump = (key: string) => {
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      };
+      let taskRevision = 1;
+      let commentRevision = 1;
+
+      const httpClient = makeFakeHttpClient(({ method, url }) => {
+        bump(`${method} ${url.pathname}`);
+        if (method === "GET" && url.pathname === "/api/1.0/users/me") {
+          return {
+            status: 200,
+            body: {
+              data: {
+                gid: "user-1",
+                name: "Dean Muller",
+                email: "dean@example.com",
+                workspaces: [{ gid: "ws-1", name: "Stimmt" }],
+              },
+            },
+          };
+        }
+        if (method === "GET" && url.pathname === "/api/1.0/tasks") {
+          return {
+            status: 200,
+            body: {
+              data: [
+                {
+                  gid: "task-zero",
+                  name: `GW-100: Rev ${taskRevision}`,
+                  custom_id: "GW-100",
+                  completed: false,
+                  due_on: null,
+                  modified_at: "2026-12-19T12:00:00.000Z",
+                  permalink_url: "https://app.asana.com/0/proj-1/task-zero",
+                  notes: "",
+                  assignee_section: null,
+                  projects: [{ gid: "proj-1", name: "Gartenwelt" }],
+                  memberships: [
+                    {
+                      project: { gid: "proj-1" },
+                      section: { gid: "sec-1", name: "Sprint" },
+                    },
+                  ],
+                  tags: [],
+                  num_subtasks: 0,
+                },
+              ],
+              next_page: null,
+            },
+          };
+        }
+        if (method === "GET" && url.pathname === "/api/1.0/tasks/task-zero") {
+          expect(url.searchParams.get("opt_fields")).toContain("dependencies.name");
+          return {
+            status: 200,
+            body: {
+              data: {
+                gid: "task-zero",
+                name: "GW-100: Rev 1",
+                custom_id: "GW-100",
+                completed: false,
+                due_on: null,
+                modified_at: "2026-12-19T12:00:00.000Z",
+                permalink_url: "https://app.asana.com/0/proj-1/task-zero",
+                notes: "Notes",
+                dependencies: [{ gid: "dep-1", name: "Inline Dependency" }],
+                projects: [{ gid: "proj-1", name: "Gartenwelt" }],
+                memberships: [],
+                tags: [],
+                num_subtasks: 0,
+              },
+            },
+          };
+        }
+        if (method === "GET" && url.pathname === "/api/1.0/tasks/task-zero/stories") {
+          return {
+            status: 200,
+            body: {
+              data: [
+                {
+                  gid: `story-${commentRevision}`,
+                  text: `Comment rev ${commentRevision}`,
+                  created_at: "2026-12-19T10:00:00.000Z",
+                  created_by: { name: "Dean" },
+                  type: "comment",
+                  resource_subtype: "comment_added",
+                },
+              ],
+              next_page: null,
+            },
+          };
+        }
+        if (method === "POST" && url.pathname === "/api/1.0/tasks/task-zero/stories") {
+          commentRevision += 1;
+          return {
+            status: 201,
+            body: {
+              data: {
+                gid: `story-${commentRevision}`,
+                text: `Comment rev ${commentRevision}`,
+                created_at: "2026-12-19T11:00:00.000Z",
+                created_by: { name: "Dean" },
+                type: "comment",
+                resource_subtype: "comment_added",
+              },
+            },
+          };
+        }
+        return { status: 404, body: { errors: [{ message: "Not found" }] } };
+      });
+
+      const configLayer = ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3-asana-service-cache-test-",
+      });
+      const layer = AsanaService.layer.pipe(
+        Layer.provideMerge(ServerSecretStore.layer),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            configLayer,
+            Layer.succeed(HttpClient.HttpClient, httpClient),
+            Layer.succeed(HostProcess.Environment, {}),
+          ),
+        ),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+
+      return Effect.gen(function* () {
+        const asana = yield* AsanaService.AsanaService;
+        yield* asana.connect({ token: "good-pat" });
+        expect(counts.get("GET /api/1.0/users/me")).toBe(1);
+
+        // Concurrent myTasks reuse cached viewer and deduplicate upstream /tasks call
+        const [first, second] = yield* Effect.all([asana.myTasks({}), asana.myTasks({})], {
+          concurrency: 2,
+        });
+        expect(counts.get("GET /api/1.0/users/me")).toBe(1);
+        expect(counts.get("GET /api/1.0/tasks")).toBe(1);
+        expect(first.tasks[0]?.memberships[0]?.project.name).toBe("Gartenwelt");
+        expect(second.tasks[0]?.name).toBe("GW-100: Rev 1");
+
+        // Warm status reuses cached viewer
+        yield* asana.status;
+        expect(counts.get("GET /api/1.0/users/me")).toBe(1);
+
+        // forceRefresh bypasses myTasks TTL cache
+        taskRevision = 2;
+        const refreshed = yield* asana.myTasks({ forceRefresh: true });
+        expect(counts.get("GET /api/1.0/tasks")).toBe(2);
+        expect(refreshed.tasks[0]?.name).toBe("GW-100: Rev 2");
+
+        // taskDetail skips /subtasks (0 subtasks known) and /dependencies (inline names returned)
+        const [detail1, detail2] = yield* Effect.all(
+          [asana.taskDetail({ taskGid: "task-zero" }), asana.taskDetail({ taskGid: "task-zero" })],
+          { concurrency: 2 },
+        );
+        expect(counts.get("GET /api/1.0/tasks/task-zero")).toBe(1);
+        expect(counts.get("GET /api/1.0/tasks/task-zero/stories")).toBe(1);
+        expect(counts.get("GET /api/1.0/tasks/task-zero/subtasks")).toBeUndefined();
+        expect(counts.get("GET /api/1.0/tasks/task-zero/dependencies")).toBeUndefined();
+        expect(detail1.dependencies).toEqual([{ gid: "dep-1", name: "Inline Dependency" }]);
+        expect(detail2.comments[0]?.text).toBe("Comment rev 1");
+
+        // postComment invalidates taskDetail cache for that task
+        yield* asana.postComment({ taskGid: "task-zero", text: "New comment" });
+        const detailAfterComment = yield* asana.taskDetail({ taskGid: "task-zero" });
+        expect(counts.get("GET /api/1.0/tasks/task-zero")).toBe(2);
+        expect(detailAfterComment.comments[0]?.text).toBe("Comment rev 2");
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

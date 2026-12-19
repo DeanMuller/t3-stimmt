@@ -36,6 +36,25 @@ const colors: Readonly<Record<string, string>> = {
   "light-yellow": "#fce99a",
 };
 
+const dueDateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatAsanaDueDate(locale: string | undefined, value: Date, withTime: boolean): string {
+  const key = `${locale ?? ""}:${withTime ? "dt" : "d"}`;
+  let formatter = dueDateFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      weekday: "long",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      ...(withTime ? ({ hour: "numeric", minute: "2-digit" } as const) : {}),
+    });
+    if (dueDateFormatters.size >= 16) dueDateFormatters.clear();
+    dueDateFormatters.set(key, formatter);
+  }
+  return formatter.format(value);
+}
+
 function asanaColor(value: string | null | undefined) {
   if (!value) return undefined;
   const name = value.replace(/^dark-/, "");
@@ -102,6 +121,10 @@ export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }
   const projects = task.projects.length
     ? task.projects
     : task.memberships.map((item) => item.project);
+  const membershipByProjectGid =
+    task.memberships.length > 0
+      ? new Map(task.memberships.map((item) => [item.project.gid, item]))
+      : null;
   return (
     <section className="flex flex-col gap-4">
       <dl className="grid grid-cols-[minmax(6.5rem,26%)_minmax(0,1fr)] items-center gap-x-2 gap-y-1 text-xs [&>dd]:flex [&>dd]:min-h-8 [&>dd]:flex-wrap [&>dd]:items-center [&>dd]:gap-x-2.5 [&>dd]:gap-y-1 [&>dd]:text-sm [&>dd]:wrap-anywhere [&>dt]:text-foreground/90">
@@ -139,13 +162,7 @@ export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }
                 <CalendarIcon className="size-3.5" aria-hidden />
               </span>
               <time dateTime={task.dueAt ?? task.dueOn ?? undefined}>
-                {new Intl.DateTimeFormat(locale, {
-                  weekday: "long",
-                  day: "numeric",
-                  month: "short",
-                  year: "numeric",
-                  ...(task.dueAt ? ({ hour: "numeric", minute: "2-digit" } as const) : {}),
-                }).format(new Date(due))}
+                {formatAsanaDueDate(locale, new Date(due), Boolean(task.dueAt))}
               </time>
             </>
           ) : (
@@ -202,7 +219,7 @@ export function AsanaTaskFields({ detail }: { readonly detail: AsanaTaskDetail }
             </Badge>
           </h3>
           {projects.map((project) => {
-            const membership = task.memberships.find((item) => item.project.gid === project.gid);
+            const membership = membershipByProjectGid?.get(project.gid);
             return (
               <div key={project.gid} className="flex items-start gap-2.5 text-sm">
                 <span

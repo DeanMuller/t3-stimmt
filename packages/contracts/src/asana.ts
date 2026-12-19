@@ -136,6 +136,7 @@ export type AsanaSetConfigInput = typeof AsanaSetConfigInput.Type;
 export const AsanaMyTasksInput = Schema.Struct({
   workspaceGid: Schema.optional(TrimmedNonEmptyString),
   includeCompleted: Schema.optional(Schema.Boolean),
+  forceRefresh: Schema.optional(Schema.Boolean),
 });
 export type AsanaMyTasksInput = typeof AsanaMyTasksInput.Type;
 
@@ -148,6 +149,7 @@ export type AsanaMyTasksResult = typeof AsanaMyTasksResult.Type;
 
 export const AsanaTaskDetailInput = Schema.Struct({
   taskGid: TrimmedNonEmptyString,
+  forceRefresh: Schema.optional(Schema.Boolean),
 });
 export type AsanaTaskDetailInput = typeof AsanaTaskDetailInput.Type;
 

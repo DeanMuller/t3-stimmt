@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   asanaTaskDisplayKey,
   asanaThreadTitle,
@@ -10,16 +9,8 @@ import {
   type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  resolveThreadWorkingStartedAt,
-  threadRuntimeIsActive,
-} from "@t3tools/client-runtime/state/models";
-import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   DEFAULT_SERVER_SETTINGS,
   IsoDateTime,
@@ -30,6 +21,8 @@ import {
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type RuntimeMode,
+  type ServerProvider,
+  type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -42,20 +35,26 @@ import { useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
-import { useMergedSettings } from "../../hooks/useSettings";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readThreadShells } from "../../state/entities";
+import {
+  asanaHasOlderSettledAtom,
+  asanaThreadIndexAtom,
+  type AsanaOverviewThread,
+} from "../../state/asana";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { readInitialBranchRefs } from "../../state/queries";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { toastManager } from "../ui/toast";
 import { resolveAsanaWorktreeBase, type AsanaWorktreeBase } from "./asanaWorktreeBase";
+
+export type { AsanaOverviewThread };
 
 export type AsanaQuickRunEnvMode = "worktree" | "local";
 
@@ -72,26 +71,6 @@ export interface AsanaQuickRunInput {
 }
 
 export const ASANA_OLDER_SETTLED_SEARCH_CUTOFF = IsoDateTime.make("9999-12-31T23:59:59.999Z");
-
-export interface AsanaOverviewThread extends AsanaMatchableThread {
-  readonly working: { readonly startedAt: string | null } | null;
-}
-
-export function toAsanaMatchableThread(shell: EnvironmentThreadShell): AsanaOverviewThread {
-  const status = resolveThreadListStatus(shell);
-  const working = status === "working" || status === "preparing";
-  return {
-    id: shell.id,
-    projectId: shell.projectId,
-    title: shell.title,
-    updatedAt: shell.updatedAt,
-    archivedAt: shell.archivedAt,
-    settled: shell.settledOverride === "settled",
-    running: working || threadRuntimeIsActive(shell.runtime),
-    working: working ? { startedAt: resolveThreadWorkingStartedAt(shell) } : null,
-    branch: shell.branch,
-  };
-}
 
 export function toAsanaMatchableThreadFromWire(
   shell: OrchestrationV2ThreadShell,
@@ -113,46 +92,56 @@ export function toAsanaMatchableThreadFromWire(
   };
 }
 
-export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
-  const gt = useGT();
-  const navigate = useNavigate();
-  const handleNewThread = useNewThreadHandler();
-  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
-  const [launchingTaskGid, setLaunchingTaskGid] = useState<string | null>(null);
-
-  const serverConfig = environmentId === null ? undefined : serverConfigs.get(environmentId);
-  const serverSettings = serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
-  const unifiedSettings = useMergedSettings(serverSettings);
-  const providers = serverConfig?.providers ?? [];
-
+export function resolveAsanaDefaultModelSelection(input: {
+  readonly project: EnvironmentProject | null;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly serverSettings: ServerSettings;
+}): ModelSelection | null {
+  const { project, providers, serverSettings } = input;
   const fallbackProvider = providers.find(
     (provider) => provider.enabled && provider.models.length > 0,
   );
   const fallbackModelSelection: ModelSelection | null = fallbackProvider?.models[0]
     ? createModelSelection(fallbackProvider.instanceId, fallbackProvider.models[0].slug)
     : null;
+  const projectId: ProjectId | null = project?.id ?? null;
+  const projectSettings = resolveProjectSettings(serverSettings, projectId, project ?? undefined);
+  const configuredDefault = projectSettings.settings.defaultModelSelection ?? null;
+  const providerDefault = resolveProjectDefaultProviderModelSelection(
+    providers,
+    serverSettings,
+    projectId,
+  );
+  const resolved = resolveNewThreadModelSelection({
+    defaultSelection: configuredDefault ?? providerDefault,
+    fallbackSelection: serverSettings.fallbackModelSelection ?? null,
+    providers,
+    settings: serverSettings,
+    projectId,
+    now: Date.now(),
+  });
+  return resolved.selection ?? configuredDefault ?? providerDefault ?? fallbackModelSelection;
+}
 
-  const resolveDefaultModelSelection = (
-    project: EnvironmentProject | null,
-  ): ModelSelection | null => {
-    const projectId: ProjectId | null = project?.id ?? null;
-    const projectSettings = resolveProjectSettings(serverSettings, projectId, project ?? undefined);
-    const configuredDefault = projectSettings.settings.defaultModelSelection ?? null;
-    const providerDefault = resolveProjectDefaultProviderModelSelection(
-      providers,
-      serverSettings,
-      projectId,
-    );
-    const resolved = resolveNewThreadModelSelection({
-      defaultSelection: configuredDefault ?? providerDefault,
-      fallbackSelection: serverSettings.fallbackModelSelection ?? null,
-      providers,
-      settings: serverSettings,
-      projectId,
-      now: Date.now(),
-    });
-    return resolved.selection ?? configuredDefault ?? providerDefault ?? fallbackModelSelection;
+export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const handleNewThread = useNewThreadHandler();
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const [launchingTaskGid, setLaunchingTaskGid] = useState<string | null>(null);
+
+  const readRuntimeConfig = () => {
+    if (environmentId === null) {
+      return {
+        serverSettings: DEFAULT_SERVER_SETTINGS,
+        providers: [] as ReadonlyArray<ServerProvider>,
+      };
+    }
+    const serverSettings =
+      appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)) ??
+      DEFAULT_SERVER_SETTINGS;
+    const providers = appAtomRegistry.get(providersIgnoringCheckedAtAtom(environmentId));
+    return { serverSettings, providers };
   };
 
   const resolveMatchingThread = async (
@@ -160,20 +149,14 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     preferredProjectId?: ProjectId | null,
   ): Promise<AsanaThreadMatch | null> => {
     if (environmentId === null) return null;
-    const loaded = readThreadShells()
-      .filter(
-        (thread) =>
-          thread.environmentId === environmentId &&
-          thread.archivedAt === null &&
-          isListedThreadLineage(thread.lineage),
-      )
-      .map(toAsanaMatchableThread);
-    const loadedMatch = findMatchingAsanaThread({
-      task,
-      threads: loaded,
-      preferredProjectId,
-    });
+    const loadedMatch = appAtomRegistry
+      .get(asanaThreadIndexAtom(environmentId))
+      .findMatch({ task, preferredProjectId });
     if (loadedMatch !== null) return loadedMatch;
+
+    if (!appAtomRegistry.get(asanaHasOlderSettledAtom(environmentId))) {
+      return null;
+    }
 
     const fingerprintId = asanaTaskDisplayKey(task);
     if (!fingerprintId || fingerprintId.length < 2) return null;
@@ -202,13 +185,13 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     });
   };
 
-  const openExistingThread = async (threadId: ThreadId) => {
+  const openExistingThread = useStableCallback(async (threadId: ThreadId) => {
     if (environmentId === null) return;
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
     });
-  };
+  });
 
   const prepareBase = async (project: EnvironmentProject, input: AsanaQuickRunInput) => {
     if (input.envMode === "local") return { branch: null, startFromOrigin: false };
@@ -224,7 +207,58 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     return base;
   };
 
-  const quickRun = async (input: AsanaQuickRunInput): Promise<boolean> => {
+  const openInDraftImpl = async (input: AsanaQuickRunInput) => {
+    const existingThread =
+      input.continueThread !== undefined
+        ? input.continueThread
+        : ((await resolveMatchingThread(input.task, input.project?.id))?.thread ?? null);
+
+    if (existingThread !== null && environmentId !== null) {
+      const threadRef = scopeThreadRef(environmentId, existingThread.id);
+      const prompt = buildAsanaQuickRunPrompt({
+        task: input.task,
+        options: input.options,
+        mode: existingThread.running ? "running_followup" : "continue",
+      });
+      useComposerDraftStore.getState().setPrompt(threadRef, prompt);
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(threadRef),
+      });
+      return;
+    }
+
+    if (input.project === null) return;
+    const base = await prepareBase(input.project, input);
+    if (!base) return;
+    const prompt = buildAsanaQuickRunPrompt({
+      task: input.task,
+      options: input.options,
+    });
+    const created = await handleNewThread(
+      scopeProjectRef(input.project.environmentId, input.project.id),
+      {
+        envMode: input.envMode,
+        worktreePath: null,
+        ...base,
+        prompt,
+      },
+    );
+    if (created !== null) {
+      const draftStore = useComposerDraftStore.getState();
+      if (input.modelSelection) {
+        draftStore.setModelSelection(created.draftId, input.modelSelection, {
+          explicit: true,
+          replaceOptions: true,
+        });
+      }
+      if (input.runtimeMode) {
+        draftStore.setRuntimeMode(created.draftId, input.runtimeMode);
+      }
+    }
+  };
+
+  const quickRun = useStableCallback(async (input: AsanaQuickRunInput): Promise<boolean> => {
     if (environmentId === null) {
       toastManager.add({
         type: "error",
@@ -235,6 +269,7 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
     }
 
     setLaunchingTaskGid(input.task.gid);
+    const { serverSettings, providers } = readRuntimeConfig();
 
     const existingThread =
       input.continueThread !== undefined
@@ -320,7 +355,13 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
       return false;
     }
 
-    const selection = input.modelSelection ?? resolveDefaultModelSelection(input.project);
+    const selection =
+      input.modelSelection ??
+      resolveAsanaDefaultModelSelection({
+        project: input.project,
+        providers,
+        serverSettings,
+      });
     if (selection === null) {
       setLaunchingTaskGid(null);
       toastManager.add({
@@ -406,7 +447,7 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
             ? {
                 children: gt`Open draft`,
                 onClick: () => {
-                  void openInDraft({
+                  void openInDraftImpl({
                     ...input,
                     continueThread: null,
                     modelSelection: selection,
@@ -424,64 +465,12 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
       params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
     });
     return true;
-  };
+  });
 
-  const openInDraft = async (input: AsanaQuickRunInput) => {
-    const existingThread =
-      input.continueThread !== undefined
-        ? input.continueThread
-        : ((await resolveMatchingThread(input.task, input.project?.id))?.thread ?? null);
-
-    if (existingThread !== null && environmentId !== null) {
-      const threadRef = scopeThreadRef(environmentId, existingThread.id);
-      const prompt = buildAsanaQuickRunPrompt({
-        task: input.task,
-        options: input.options,
-        mode: existingThread.running ? "running_followup" : "continue",
-      });
-      useComposerDraftStore.getState().setPrompt(threadRef, prompt);
-      await navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(threadRef),
-      });
-      return;
-    }
-
-    if (input.project === null) return;
-    const base = await prepareBase(input.project, input);
-    if (!base) return;
-    const prompt = buildAsanaQuickRunPrompt({
-      task: input.task,
-      options: input.options,
-    });
-    const created = await handleNewThread(
-      scopeProjectRef(input.project.environmentId, input.project.id),
-      {
-        envMode: input.envMode,
-        worktreePath: null,
-        ...base,
-        prompt,
-      },
-    );
-    if (created !== null) {
-      const draftStore = useComposerDraftStore.getState();
-      if (input.modelSelection) {
-        draftStore.setModelSelection(created.draftId, input.modelSelection, {
-          explicit: true,
-          replaceOptions: true,
-        });
-      }
-      if (input.runtimeMode) {
-        draftStore.setRuntimeMode(created.draftId, input.runtimeMode);
-      }
-    }
-  };
+  const openInDraft = useStableCallback(openInDraftImpl);
 
   return {
-    providers,
-    settings: unifiedSettings,
     launchingTaskGid,
-    resolveDefaultModelSelection,
     openExistingThread,
     quickRun,
     openInDraft,

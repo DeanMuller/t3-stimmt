@@ -1,7 +1,10 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -41,6 +44,14 @@ const REQUEST_TIMEOUT = "30 seconds";
 const MAX_TASK_PAGES = 3;
 const TASKS_PAGE_LIMIT = 100;
 const RECENT_COMPLETED_WINDOW_DAYS = 14;
+const CREDENTIAL_CACHE_TTL_MS = 60_000;
+const VIEWER_CACHE_TTL_MS = 5 * 60_000;
+const MY_TASKS_CACHE_TTL_MS = 30_000;
+const TASK_DETAIL_CACHE_TTL_MS = 45_000;
+const MAX_VIEWER_CACHE_ENTRIES = 4;
+const MAX_MY_TASKS_CACHE_ENTRIES = 10;
+const MAX_TASK_DETAIL_CACHE_ENTRIES = 64;
+const MAX_SUBTASK_HINT_ENTRIES = 500;
 
 const TASK_OPT_FIELDS = [
   "gid",
@@ -52,7 +63,6 @@ const TASK_OPT_FIELDS = [
   "custom_fields.display_value",
   "completed",
   "due_on",
-  "due_at",
   "modified_at",
   "permalink_url",
   "notes",
@@ -60,23 +70,25 @@ const TASK_OPT_FIELDS = [
   "projects.gid",
   "projects.name",
   "memberships.project.gid",
-  "memberships.project.name",
   "memberships.section.gid",
   "memberships.section.name",
   "tags.gid",
   "tags.name",
-  "tags.color",
   "num_subtasks",
 ].join(",");
 
 const DETAIL_OPT_FIELDS = [
   TASK_OPT_FIELDS,
+  "due_at",
   "html_notes",
   "assignee.name",
   "assignee.photo.image_60x60",
   "dependencies.gid",
+  "dependencies.name",
   "projects.color",
+  "memberships.project.name",
   "memberships.project.color",
+  "tags.color",
   "custom_fields.enabled",
   "custom_fields.enum_value.name",
   "custom_fields.enum_value.color",
@@ -275,43 +287,80 @@ function mapChoice(item: typeof WireTag.Type) {
   return { gid: item.gid, name: item.name?.trim() || item.gid, color: item.color ?? null };
 }
 
+const ID_FIELD_VALUE_PATTERN = /^([a-z][a-z0-9]{1,15})-[a-z0-9]*\d+$/i;
+
 function isIdField(field: typeof WireCustomField.Type) {
   if (field.representation_type === "custom_id" || field.id_prefix) return true;
   // Some workspaces store an ID like MI-507 in a field named MI without ID metadata.
-  const prefix = /^([a-z][a-z0-9]{1,15})-[a-z0-9]*\d+$/i.exec(
-    field.display_value?.trim() ?? "",
-  )?.[1];
+  const prefix = ID_FIELD_VALUE_PATTERN.exec(field.display_value?.trim() ?? "")?.[1];
   return Boolean(prefix && prefix.toUpperCase() === field.name?.trim().toUpperCase());
 }
 
 function mapWireTask(raw: typeof WireTask.Type): AsanaTaskSummary {
-  const projects = (raw.projects ?? []).map(mapProject);
-  const memberships = (raw.memberships ?? []).flatMap((membership) => {
-    if (!membership.project) return [];
-    const sectionName = membership.section?.name?.trim() || null;
-    return [
-      {
-        project: mapProject(membership.project),
+  const rawProjects = raw.projects ?? [];
+  const projects = rawProjects.map(mapProject);
+  let projectByGid: Map<string, (typeof projects)[number]> | undefined;
+  if (projects.length > 0 && (raw.memberships?.length ?? 0) > 0) {
+    projectByGid = new Map();
+    for (const project of projects) {
+      projectByGid.set(project.gid, project);
+    }
+  }
+  const memberships: Array<AsanaTaskSummary["memberships"][number]> = [];
+  if (raw.memberships) {
+    for (const membership of raw.memberships) {
+      if (!membership.project) continue;
+      const sectionName = membership.section?.name?.trim() || null;
+      const fallbackProject = projectByGid?.get(membership.project.gid);
+      const project =
+        membership.project.name || !fallbackProject
+          ? mapProject(membership.project)
+          : {
+              gid: membership.project.gid,
+              name: fallbackProject.name,
+              color: membership.project.color ?? fallbackProject.color,
+            };
+      memberships.push({
+        project,
         section:
           membership.section && sectionName && sectionName !== "(no section)"
             ? { gid: membership.section.gid, name: sectionName }
             : null,
-      },
-    ];
-  });
+      });
+    }
+  }
   const tags = (raw.tags ?? []).map(mapChoice);
-  const ids = (raw.custom_fields ?? []).flatMap((field) => {
-    const value = field.display_value?.trim();
-    return value && field.enabled !== false && isIdField(field) ? [value] : [];
-  });
-  const titleId = raw.name?.trim().split(/[\s:]/, 1)[0]?.toUpperCase();
-  const id =
-    ids.find((value) => value.toUpperCase() === titleId) ?? (ids.length === 1 ? ids[0] : null);
+  let customId = raw.custom_id?.trim() || null;
+  if (customId === null && raw.custom_fields && raw.custom_fields.length > 0) {
+    let singleId: string | null = null;
+    let idCount = 0;
+    let titleId: string | undefined;
+    for (const field of raw.custom_fields) {
+      const value = field.display_value?.trim();
+      if (!value || field.enabled === false || !isIdField(field)) continue;
+      if (titleId === undefined) {
+        titleId = raw.name?.trim().split(/[\s:]/, 1)[0]?.toUpperCase() ?? "";
+      }
+      if (titleId.length > 0 && value.toUpperCase() === titleId) {
+        customId = value;
+        break;
+      }
+      idCount += 1;
+      if (idCount === 1) {
+        singleId = value;
+      } else {
+        singleId = null;
+      }
+    }
+    if (customId === null) {
+      customId = singleId;
+    }
+  }
   const assigneeSectionName = raw.assignee_section?.name?.trim() || null;
   return {
     gid: raw.gid,
     name: raw.name?.trim() || "(Untitled task)",
-    customId: raw.custom_id?.trim() || id || null,
+    customId,
     completed: raw.completed === true,
     dueOn: raw.due_on ?? null,
     dueAt: raw.due_at ?? null,
@@ -386,6 +435,127 @@ interface ResolvedCredential {
   readonly source: AsanaConnectionSource;
 }
 
+interface ViewerData {
+  readonly user: AsanaUser;
+  readonly workspaces: ReadonlyArray<AsanaWorkspace>;
+}
+
+interface SharedFlight<V, E> {
+  readonly deferred: Deferred.Deferred<V, E>;
+  waiters: number;
+  fiber: Fiber.Fiber<void, never> | undefined;
+}
+
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+// Coalesces concurrent requests per key and retains successful answers for ttlMs with LRU bounds.
+function createSingleFlightTtlCache<V, E>(options: {
+  readonly ttlMs: number;
+  readonly maxEntries: number;
+}) {
+  const entries = new Map<string, { readonly value: V; readonly storedAtMs: number }>();
+  const inFlight = new Map<string, SharedFlight<V, E>>();
+  let generation = 0;
+
+  const getFresh = Effect.fnUntraced(function* (key: string) {
+    const entry = entries.get(key);
+    if (entry === undefined) return Option.none<V>();
+    const now = yield* Clock.currentTimeMillis;
+    if (now - entry.storedAtMs >= options.ttlMs) {
+      entries.delete(key);
+      return Option.none<V>();
+    }
+    entries.delete(key);
+    entries.set(key, entry);
+    return Option.some(entry.value);
+  });
+
+  const set = Effect.fnUntraced(function* (key: string, value: V) {
+    const now = yield* Clock.currentTimeMillis;
+    setBoundedMapEntry(entries, key, { value, storedAtMs: now }, options.maxEntries);
+  });
+
+  const getOrLoad = Effect.fnUntraced(function* (
+    key: string,
+    load: () => Effect.Effect<V, E>,
+    forceRefresh = false,
+  ): Effect.fn.Return<V, E> {
+    if (!forceRefresh) {
+      const cached = yield* getFresh(key);
+      if (Option.isSome(cached)) return cached.value;
+    }
+
+    const flightKey = forceRefresh ? `refresh:${key}` : key;
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        let flight = inFlight.get(flightKey);
+        if (flight === undefined) {
+          const startedGeneration = generation;
+          const deferred = yield* Deferred.make<V, E>();
+          const created: SharedFlight<V, E> = { deferred, waiters: 0, fiber: undefined };
+          inFlight.set(flightKey, created);
+          flight = created;
+          const fiber = yield* load().pipe(
+            Effect.interruptible,
+            Effect.tap((value) =>
+              startedGeneration === generation ? set(key, value) : Effect.void,
+            ),
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                if (inFlight.get(flightKey) === created) {
+                  inFlight.delete(flightKey);
+                }
+              }).pipe(Effect.andThen(Deferred.done(deferred, exit))),
+            ),
+            Effect.ignoreCause,
+            Effect.forkDetach({ startImmediately: true }),
+          );
+          created.fiber = fiber;
+        }
+        const activeFlight = flight;
+        activeFlight.waiters += 1;
+        return yield* restore(Deferred.await(activeFlight.deferred)).pipe(
+          Effect.onInterrupt(() => {
+            activeFlight.waiters -= 1;
+            if (activeFlight.waiters > 0) return Effect.void;
+            if (inFlight.get(flightKey) === activeFlight) {
+              inFlight.delete(flightKey);
+            }
+            return activeFlight.fiber === undefined
+              ? Effect.void
+              : Fiber.interrupt(activeFlight.fiber);
+          }),
+        );
+      }),
+    );
+  });
+
+  return {
+    getFresh,
+    set,
+    getOrLoad,
+    delete: (key: string) => {
+      generation += 1;
+      entries.delete(key);
+      inFlight.delete(key);
+      inFlight.delete(`refresh:${key}`);
+    },
+    clear: () => {
+      generation += 1;
+      entries.clear();
+      inFlight.clear();
+    },
+  };
+}
+
 function resolveAsanaApiBase(configured: string | undefined): string {
   const trimmed = configured?.trim();
   if (!trimmed) return ASANA_API_BASE;
@@ -410,11 +580,45 @@ const make = Effect.gen(function* () {
   const apiBase = resolveAsanaApiBase(processEnv["ASANA_API_BASE_URL"]);
   const configPath = path.join(serverConfig.stateDir, ASANA_CONFIG_FILENAME);
 
+  let cachedConfig: StoredAsanaConfigValue | null = null;
+  let cachedCredential: {
+    readonly value: ResolvedCredential | null;
+    readonly loadedAtMs: number;
+  } | null = null;
+
+  const viewerCache = createSingleFlightTtlCache<ViewerData, AsanaServiceError>({
+    ttlMs: VIEWER_CACHE_TTL_MS,
+    maxEntries: MAX_VIEWER_CACHE_ENTRIES,
+  });
+  const myTasksCache = createSingleFlightTtlCache<AsanaMyTasksResult, AsanaServiceError>({
+    ttlMs: MY_TASKS_CACHE_TTL_MS,
+    maxEntries: MAX_MY_TASKS_CACHE_ENTRIES,
+  });
+  const taskDetailCache = createSingleFlightTtlCache<AsanaTaskDetail, AsanaServiceError>({
+    ttlMs: TASK_DETAIL_CACHE_TTL_MS,
+    maxEntries: MAX_TASK_DETAIL_CACHE_ENTRIES,
+  });
+  const knownSubtaskCounts = new Map<string, number>();
+
+  const invalidateAllCaches = () => {
+    cachedCredential = null;
+    viewerCache.clear();
+    myTasksCache.clear();
+    taskDetailCache.clear();
+    knownSubtaskCounts.clear();
+  };
+
   const readConfig = Effect.fn("AsanaService.readConfig")(function* () {
+    if (cachedConfig !== null) return cachedConfig;
     const exists = yield* fs.exists(configPath).pipe(Effect.orElseSucceed(() => false));
-    if (!exists) return EMPTY_CONFIG;
+    if (!exists) {
+      cachedConfig = EMPTY_CONFIG;
+      return EMPTY_CONFIG;
+    }
     const raw = yield* fs.readFileString(configPath).pipe(Effect.orElseSucceed(() => ""));
-    return Option.getOrElse(decodeStoredConfig(raw), () => EMPTY_CONFIG);
+    const parsed = Option.getOrElse(decodeStoredConfig(raw), () => EMPTY_CONFIG);
+    cachedConfig = parsed;
+    return parsed;
   });
 
   const writeConfig = Effect.fn("AsanaService.writeConfig")(function* (
@@ -439,11 +643,16 @@ const make = Effect.gen(function* () {
           fail("writeConfig", "failed", "Could not save Asana settings.", cause),
         ),
       );
+    cachedConfig = next;
   });
 
   const resolveCredential = Effect.fn("AsanaService.resolveCredential")(function* (
     operation: string,
   ): Effect.fn.Return<ResolvedCredential | null, AsanaServiceError> {
+    const now = yield* Clock.currentTimeMillis;
+    if (cachedCredential !== null && now - cachedCredential.loadedAtMs < CREDENTIAL_CACHE_TTL_MS) {
+      return cachedCredential.value;
+    }
     const stored = yield* secrets
       .get(ASANA_SECRET_NAME)
       .pipe(
@@ -454,14 +663,33 @@ const make = Effect.gen(function* () {
     if (Option.isSome(stored)) {
       const token = decoder.decode(stored.value).trim();
       if (token.length > 0) {
-        return { token, source: "secret" };
+        const value: ResolvedCredential = { token, source: "secret" };
+        cachedCredential = { value, loadedAtMs: now };
+        return value;
       }
     }
     const envToken = (processEnv["ASANA_ACCESS_TOKEN"] ?? processEnv["ASANA_PAT"] ?? "").trim();
     if (envToken.length > 0) {
-      return { token: envToken, source: "env" };
+      const value: ResolvedCredential = { token: envToken, source: "env" };
+      cachedCredential = { value, loadedAtMs: now };
+      return value;
     }
+    cachedCredential = { value: null, loadedAtMs: now };
     return null;
+  });
+
+  const requireToken = Effect.fnUntraced(function* (
+    operation: string,
+  ): Effect.fn.Return<string, AsanaServiceError> {
+    const credential = yield* resolveCredential(operation);
+    if (credential === null) {
+      return yield* fail(
+        operation,
+        "unconfigured",
+        "Asana is not connected. Add an Asana Personal Access Token in Settings or on the Asana page.",
+      );
+    }
+    return credential.token;
   });
 
   const refusal = Effect.fn("AsanaService.refusal")(function* (
@@ -477,6 +705,8 @@ const make = Effect.gen(function* () {
           .find((message): message is string => Boolean(message && message.length > 0)),
     });
     if (response.status === 401 || response.status === 403) {
+      cachedCredential = null;
+      viewerCache.clear();
       return yield* fail(
         operation,
         "unauthorized",
@@ -508,18 +738,7 @@ const make = Effect.gen(function* () {
     },
   ): Effect.fn.Return<S["Type"], AsanaServiceError, S["DecodingServices"]> {
     yield* Effect.annotateCurrentSpan({ "asana.operation": operation });
-    let token = request.token;
-    if (token === undefined) {
-      const credential = yield* resolveCredential(operation);
-      if (credential === null) {
-        return yield* fail(
-          operation,
-          "unconfigured",
-          "Asana is not connected. Add an Asana Personal Access Token in Settings or on the Asana page.",
-        );
-      }
-      token = credential.token;
-    }
+    const token = request.token ?? (yield* requireToken(operation));
     const base = HttpClientRequest.make(request.method)(`${apiBase}${request.path}`, {
       urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
         value === undefined ? [] : [[key, String(value)] as const],
@@ -551,13 +770,10 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const fetchViewer = Effect.fn("AsanaService.fetchViewer")(function* (
+  const fetchViewerUncached = Effect.fn("AsanaService.fetchViewer")(function* (
     operation: string,
     token: string,
-  ): Effect.fn.Return<
-    { readonly user: AsanaUser; readonly workspaces: ReadonlyArray<AsanaWorkspace> },
-    AsanaServiceError
-  > {
+  ): Effect.fn.Return<ViewerData, AsanaServiceError> {
     const response = yield* send(operation, WireUserMeResponse, {
       method: "GET",
       path: "/users/me",
@@ -579,6 +795,35 @@ const make = Effect.gen(function* () {
     return { user, workspaces };
   });
 
+  const getViewer = Effect.fnUntraced(function* (
+    operation: string,
+    token: string,
+    forceRefresh = false,
+  ): Effect.fn.Return<ViewerData, AsanaServiceError> {
+    return yield* viewerCache.getOrLoad(
+      token,
+      () => fetchViewerUncached(operation, token),
+      forceRefresh,
+    );
+  });
+
+  const buildConnectionStatus = (
+    credential: ResolvedCredential,
+    config: StoredAsanaConfigValue,
+    viewer: ViewerData,
+    workspaceOverride?: string,
+  ): AsanaConnectionStatus => ({
+    connected: true,
+    source: credential.source,
+    user: viewer.user,
+    workspaces: viewer.workspaces,
+    selectedWorkspaceGid:
+      workspaceOverride ??
+      resolveSelectedWorkspaceGid(config.selectedWorkspaceGid, viewer.workspaces),
+    detail: null,
+    projectMappings: config.projectMappings,
+  });
+
   const loadStatus = Effect.fn("AsanaService.loadStatus")(function* (): Effect.fn.Return<
     AsanaConnectionStatus,
     AsanaServiceError
@@ -596,16 +841,8 @@ const make = Effect.gen(function* () {
         projectMappings: config.projectMappings,
       };
     }
-    return yield* fetchViewer("status", credential.token).pipe(
-      Effect.map(({ user, workspaces }): AsanaConnectionStatus => ({
-        connected: true,
-        source: credential.source,
-        user,
-        workspaces,
-        selectedWorkspaceGid: resolveSelectedWorkspaceGid(config.selectedWorkspaceGid, workspaces),
-        detail: null,
-        projectMappings: config.projectMappings,
-      })),
+    return yield* getViewer("status", credential.token).pipe(
+      Effect.map((viewer) => buildConnectionStatus(credential, config, viewer)),
       Effect.catch((error) =>
         Effect.succeed<AsanaConnectionStatus>({
           connected: true,
@@ -637,11 +874,12 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               );
+            invalidateAllCaches();
             return yield* loadStatus();
           }
 
           const token = input.token.trim();
-          const { user, workspaces } = yield* fetchViewer("connect", token);
+          const viewer = yield* fetchViewerUncached("connect", token);
           yield* secrets
             .set(ASANA_SECRET_NAME, encoder.encode(token))
             .pipe(
@@ -654,17 +892,24 @@ const make = Effect.gen(function* () {
             input.workspaceGid === undefined
               ? currentConfig.selectedWorkspaceGid
               : input.workspaceGid;
-          const nextWorkspaceGid = resolveSelectedWorkspaceGid(requestedWorkspaceGid, workspaces);
+          const nextWorkspaceGid = resolveSelectedWorkspaceGid(
+            requestedWorkspaceGid,
+            viewer.workspaces,
+          );
           const nextConfig: StoredAsanaConfigValue = {
             ...currentConfig,
             selectedWorkspaceGid: nextWorkspaceGid,
           };
           yield* writeConfig(nextConfig);
+          invalidateAllCaches();
+          const now = yield* Clock.currentTimeMillis;
+          cachedCredential = { value: { token, source: "secret" }, loadedAtMs: now };
+          yield* viewerCache.set(token, viewer);
           return {
             connected: true,
             source: "secret",
-            user,
-            workspaces,
+            user: viewer.user,
+            workspaces: viewer.workspaces,
             selectedWorkspaceGid: nextWorkspaceGid,
             detail: null,
             projectMappings: nextConfig.projectMappings,
@@ -695,67 +940,207 @@ const make = Effect.gen(function* () {
             projectMappings: nextMappings,
           };
           yield* writeConfig(nextConfig);
+          myTasksCache.clear();
           return yield* loadStatus();
         }),
       );
     },
   );
 
+  const fetchTaskPages = Effect.fn("AsanaService.fetchTaskPages")(function* (
+    token: string,
+    workspaceGid: string,
+    completedSince: string,
+  ): Effect.fn.Return<Array<AsanaTaskSummary>, AsanaServiceError> {
+    const tasks: Array<AsanaTaskSummary> = [];
+    let offset: string | undefined;
+    for (let page = 0; page < MAX_TASK_PAGES; page += 1) {
+      const response = yield* send("myTasks", WireTasksPageResponse, {
+        method: "GET",
+        path: "/tasks",
+        query: {
+          assignee: "me",
+          workspace: workspaceGid,
+          completed_since: completedSince,
+          limit: TASKS_PAGE_LIMIT,
+          opt_fields: TASK_OPT_FIELDS,
+          ...(offset === undefined ? {} : { offset }),
+        },
+        token,
+      });
+      for (const rawTask of response.data) {
+        const mapped = mapWireTask(rawTask);
+        setBoundedMapEntry(
+          knownSubtaskCounts,
+          mapped.gid,
+          mapped.numSubtasks,
+          MAX_SUBTASK_HINT_ENTRIES,
+        );
+        tasks.push(mapped);
+      }
+      const nextOffset = response.next_page?.offset?.trim();
+      if (!nextOffset) break;
+      offset = nextOffset;
+    }
+    return tasks;
+  });
+
   const myTasks: AsanaService["Service"]["myTasks"] = Effect.fn("AsanaService.myTasks")(
     function* (input) {
+      const config = yield* readConfig();
+      const credential = yield* resolveCredential("myTasks");
+      if (credential === null) {
+        const fetchedAt = DateTime.formatIso(yield* DateTime.now);
+        return {
+          connection: {
+            connected: false,
+            source: null,
+            user: null,
+            workspaces: [],
+            selectedWorkspaceGid: config.selectedWorkspaceGid,
+            detail: null,
+            projectMappings: config.projectMappings,
+          },
+          tasks: [],
+          fetchedAt,
+        } satisfies AsanaMyTasksResult;
+      }
+
+      const includeCompleted = input.includeCompleted === true;
+      const forceRefresh = input.forceRefresh === true;
+      const cachedViewerOption = yield* viewerCache.getFresh(credential.token);
+
+      // Fast path when viewer is already cached OR when a workspace is configured so viewer + tasks can overlap.
+      const speculativeWorkspaceGid =
+        input.workspaceGid ??
+        (Option.isSome(cachedViewerOption)
+          ? (resolveSelectedWorkspaceGid(
+              config.selectedWorkspaceGid,
+              cachedViewerOption.value.workspaces,
+            ) ?? cachedViewerOption.value.workspaces[0]?.gid)
+          : config.selectedWorkspaceGid);
+
+      if (speculativeWorkspaceGid) {
+        const cacheKey = `${credential.token}\0${speculativeWorkspaceGid}\0${includeCompleted ? "1" : "0"}`;
+        return yield* myTasksCache.getOrLoad(
+          cacheKey,
+          () =>
+            Effect.gen(function* () {
+              const now = yield* DateTime.now;
+              const fetchedAt = DateTime.formatIso(now);
+              const completedSince = includeCompleted
+                ? DateTime.formatIso(DateTime.subtract(now, { days: RECENT_COMPLETED_WINDOW_DAYS }))
+                : "now";
+
+              if (Option.isSome(cachedViewerOption)) {
+                const tasks = yield* fetchTaskPages(
+                  credential.token,
+                  speculativeWorkspaceGid,
+                  completedSince,
+                );
+                return {
+                  connection: buildConnectionStatus(
+                    credential,
+                    config,
+                    cachedViewerOption.value,
+                    speculativeWorkspaceGid,
+                  ),
+                  tasks,
+                  fetchedAt,
+                } satisfies AsanaMyTasksResult;
+              }
+
+              // Cold start with a saved workspace: overlap /users/me and /tasks to cut a full RTT.
+              const [viewerResult, tasksResult] = yield* Effect.all(
+                [
+                  Effect.result(getViewer("myTasks", credential.token)),
+                  Effect.result(
+                    fetchTaskPages(credential.token, speculativeWorkspaceGid, completedSince),
+                  ),
+                ],
+                { concurrency: 2 },
+              );
+
+              if (viewerResult._tag === "Failure") {
+                return {
+                  connection: {
+                    connected: true,
+                    source: credential.source,
+                    user: null,
+                    workspaces: [],
+                    selectedWorkspaceGid: config.selectedWorkspaceGid,
+                    detail: viewerResult.failure.detail,
+                    projectMappings: config.projectMappings,
+                  },
+                  tasks: [],
+                  fetchedAt,
+                } satisfies AsanaMyTasksResult;
+              }
+
+              const viewer = viewerResult.success;
+              const resolvedWorkspaceGid =
+                input.workspaceGid ??
+                resolveSelectedWorkspaceGid(config.selectedWorkspaceGid, viewer.workspaces) ??
+                viewer.workspaces[0]?.gid;
+              if (!resolvedWorkspaceGid) {
+                return {
+                  connection: buildConnectionStatus(credential, config, viewer),
+                  tasks: [],
+                  fetchedAt,
+                } satisfies AsanaMyTasksResult;
+              }
+
+              const tasks =
+                resolvedWorkspaceGid === speculativeWorkspaceGid && tasksResult._tag === "Success"
+                  ? tasksResult.success
+                  : yield* fetchTaskPages(credential.token, resolvedWorkspaceGid, completedSince);
+
+              return {
+                connection: buildConnectionStatus(credential, config, viewer, resolvedWorkspaceGid),
+                tasks,
+                fetchedAt,
+              } satisfies AsanaMyTasksResult;
+            }),
+          forceRefresh,
+        );
+      }
+
+      // No saved workspace yet: resolve viewer first to discover default workspace.
+      const connection = yield* loadStatus();
       const now = yield* DateTime.now;
       const fetchedAt = DateTime.formatIso(now);
-      const connection = yield* loadStatus();
       if (!connection.connected || connection.user === null) {
         return { connection, tasks: [], fetchedAt } satisfies AsanaMyTasksResult;
       }
-
-      const workspaceGid =
-        input.workspaceGid ?? connection.selectedWorkspaceGid ?? connection.workspaces[0]?.gid;
+      const workspaceGid = connection.selectedWorkspaceGid ?? connection.workspaces[0]?.gid;
       if (!workspaceGid) {
         return { connection, tasks: [], fetchedAt } satisfies AsanaMyTasksResult;
       }
 
-      const completedSince =
-        input.includeCompleted === true
-          ? DateTime.formatIso(DateTime.subtract(now, { days: RECENT_COMPLETED_WINDOW_DAYS }))
-          : "now";
-
-      const tasks: Array<AsanaTaskSummary> = [];
-      let offset: string | undefined;
-      for (let page = 0; page < MAX_TASK_PAGES; page += 1) {
-        const response = yield* send("myTasks", WireTasksPageResponse, {
-          method: "GET",
-          path: "/tasks",
-          query: {
-            assignee: "me",
-            workspace: workspaceGid,
-            completed_since: completedSince,
-            limit: TASKS_PAGE_LIMIT,
-            opt_fields: TASK_OPT_FIELDS,
-            ...(offset === undefined ? {} : { offset }),
-          },
-        });
-        for (const rawTask of response.data) {
-          tasks.push(mapWireTask(rawTask));
-        }
-        const nextOffset = response.next_page?.offset?.trim();
-        if (!nextOffset) break;
-        offset = nextOffset;
-      }
-
-      return {
-        connection: {
-          ...connection,
-          selectedWorkspaceGid: workspaceGid,
-        },
-        tasks,
-        fetchedAt,
-      } satisfies AsanaMyTasksResult;
+      const cacheKey = `${credential.token}\0${workspaceGid}\0${includeCompleted ? "1" : "0"}`;
+      return yield* myTasksCache.getOrLoad(
+        cacheKey,
+        () =>
+          Effect.gen(function* () {
+            const completedSince = includeCompleted
+              ? DateTime.formatIso(DateTime.subtract(now, { days: RECENT_COMPLETED_WINDOW_DAYS }))
+              : "now";
+            const tasks = yield* fetchTaskPages(credential.token, workspaceGid, completedSince);
+            return {
+              connection: { ...connection, selectedWorkspaceGid: workspaceGid },
+              tasks,
+              fetchedAt,
+            } satisfies AsanaMyTasksResult;
+          }),
+        forceRefresh,
+      );
     },
   );
 
-  const fetchComments = Effect.fn("AsanaService.fetchComments")(function* (encodedGid: string) {
+  const fetchComments = Effect.fn("AsanaService.fetchComments")(function* (
+    encodedGid: string,
+    token: string,
+  ) {
     const comments: AsanaComment[] = [];
     let offset: string | undefined;
     do {
@@ -763,6 +1148,7 @@ const make = Effect.gen(function* () {
         method: "GET",
         path: `/tasks/${encodedGid}/stories`,
         query: { limit: 100, opt_fields: STORY_OPT_FIELDS, offset },
+        token,
       });
       for (const story of page.data) {
         if (
@@ -777,84 +1163,149 @@ const make = Effect.gen(function* () {
     return comments;
   });
 
+  const fetchSubtasks = Effect.fn("AsanaService.fetchSubtasks")(function* (
+    encodedGid: string,
+    token: string,
+  ) {
+    const response = yield* send("taskDetail.subtasks", WireSubtasksResponse, {
+      method: "GET",
+      path: `/tasks/${encodedGid}/subtasks`,
+      query: { limit: 100, opt_fields: SUBTASK_OPT_FIELDS },
+      token,
+    });
+    return response.data.map(mapWireSubtask);
+  });
+
   const taskDetail: AsanaService["Service"]["taskDetail"] = Effect.fn("AsanaService.taskDetail")(
     function* (input) {
-      const encodedGid = encodeURIComponent(input.taskGid);
-      const { taskResponse, comments, subtasksResponse } = yield* Effect.all(
-        {
-          taskResponse: send("taskDetail.task", WireTaskResponse, {
-            method: "GET",
-            path: `/tasks/${encodedGid}`,
-            query: { opt_fields: DETAIL_OPT_FIELDS },
-          }),
-          comments: fetchComments(encodedGid),
-          subtasksResponse: send("taskDetail.subtasks", WireSubtasksResponse, {
-            method: "GET",
-            path: `/tasks/${encodedGid}/subtasks`,
-            query: { limit: 100, opt_fields: SUBTASK_OPT_FIELDS },
-          }),
-        },
-        { concurrency: 3 },
-      );
+      const token = yield* requireToken("taskDetail");
+      const cacheKey = `${token}\0${input.taskGid}`;
+      return yield* taskDetailCache.getOrLoad(
+        cacheKey,
+        () =>
+          Effect.gen(function* () {
+            const encodedGid = encodeURIComponent(input.taskGid);
+            const skipInitialSubtasks = knownSubtaskCounts.get(input.taskGid) === 0;
 
-      const raw = taskResponse.data;
-      const dependencies = raw.dependencies ?? [];
-      const namedDependencies = dependencies.some((ref) => !ref.name)
-        ? yield* send(
-            "taskDetail.dependencies",
-            Schema.Struct({ data: Schema.Array(WireNamedRef) }),
-            {
-              method: "GET",
-              path: `/tasks/${encodedGid}/dependencies`,
-              query: { opt_fields: "gid,name", limit: 100 },
-            },
-          ).pipe(
-            Effect.map((result) => result.data),
-            Effect.orElseSucceed(() => []),
-          )
-        : [];
+            const { taskResponse, comments, prefetchedSubtasks } = skipInitialSubtasks
+              ? yield* Effect.all(
+                  {
+                    taskResponse: send("taskDetail.task", WireTaskResponse, {
+                      method: "GET",
+                      path: `/tasks/${encodedGid}`,
+                      query: { opt_fields: DETAIL_OPT_FIELDS },
+                      token,
+                    }),
+                    comments: fetchComments(encodedGid, token),
+                    prefetchedSubtasks: Effect.succeed<ReadonlyArray<AsanaSubtask> | null>(null),
+                  },
+                  { concurrency: 2 },
+                )
+              : yield* Effect.all(
+                  {
+                    taskResponse: send("taskDetail.task", WireTaskResponse, {
+                      method: "GET",
+                      path: `/tasks/${encodedGid}`,
+                      query: { opt_fields: DETAIL_OPT_FIELDS },
+                      token,
+                    }),
+                    comments: fetchComments(encodedGid, token),
+                    prefetchedSubtasks: fetchSubtasks(encodedGid, token),
+                  },
+                  { concurrency: 3 },
+                );
 
-      return {
-        task: mapWireTask(raw),
-        htmlNotes: raw.html_notes?.trim() || undefined,
-        assignee: raw.assignee
-          ? {
-              name: raw.assignee.name?.trim() || "Unknown",
-              photoUrl: raw.assignee.photo?.image_60x60 ?? undefined,
+            const raw = taskResponse.data;
+            const liveSubtaskCount = raw.num_subtasks ?? 0;
+            setBoundedMapEntry(
+              knownSubtaskCounts,
+              input.taskGid,
+              liveSubtaskCount,
+              MAX_SUBTASK_HINT_ENTRIES,
+            );
+
+            const dependencies = raw.dependencies ?? [];
+            const needsNamedDependencies = dependencies.some((ref) => !ref.name);
+            const needsLateSubtasks = prefetchedSubtasks === null && liveSubtaskCount > 0;
+
+            const [namedDependencies, lateSubtasks] = yield* Effect.all(
+              [
+                needsNamedDependencies
+                  ? send(
+                      "taskDetail.dependencies",
+                      Schema.Struct({ data: Schema.Array(WireNamedRef) }),
+                      {
+                        method: "GET",
+                        path: `/tasks/${encodedGid}/dependencies`,
+                        query: { opt_fields: "gid,name", limit: 100 },
+                        token,
+                      },
+                    ).pipe(
+                      Effect.map((result) => result.data),
+                      Effect.orElseSucceed(() => [] as ReadonlyArray<typeof WireNamedRef.Type>),
+                    )
+                  : Effect.succeed<ReadonlyArray<typeof WireNamedRef.Type>>([]),
+                needsLateSubtasks
+                  ? fetchSubtasks(encodedGid, token)
+                  : Effect.succeed<ReadonlyArray<AsanaSubtask>>([]),
+              ],
+              { concurrency: 2 },
+            );
+
+            let depNamesByGid: Map<string, string> | undefined;
+            if (namedDependencies.length > 0) {
+              depNamesByGid = new Map();
+              for (const item of namedDependencies) {
+                if (item.name) depNamesByGid.set(item.gid, item.name);
+              }
             }
-          : null,
-        dependencies: dependencies.map((ref) => ({
-          gid: ref.gid,
-          name:
-            ref.name || namedDependencies.find((item) => item.gid === ref.gid)?.name || undefined,
-        })),
-        customFields: (raw.custom_fields ?? [])
-          .filter((field) => field.enabled !== false)
-          .map((field) => ({
-            gid: field.gid,
-            name: field.name?.trim() || field.gid,
-            displayValue: field.display_value?.trim() || null,
-            isId: isIdField(field),
-            selections: (field.enum_value
-              ? [field.enum_value]
-              : (field.multi_enum_values ?? [])
-            ).map(mapChoice),
-          })),
-        comments,
-        subtasks: subtasksResponse.data.map(mapWireSubtask),
-      } satisfies AsanaTaskDetail;
+
+            return {
+              task: mapWireTask(raw),
+              htmlNotes: raw.html_notes?.trim() || undefined,
+              assignee: raw.assignee
+                ? {
+                    name: raw.assignee.name?.trim() || "Unknown",
+                    photoUrl: raw.assignee.photo?.image_60x60 ?? undefined,
+                  }
+                : null,
+              dependencies: dependencies.map((ref) => ({
+                gid: ref.gid,
+                name: ref.name || depNamesByGid?.get(ref.gid) || undefined,
+              })),
+              customFields: (raw.custom_fields ?? [])
+                .filter((field) => field.enabled !== false)
+                .map((field) => ({
+                  gid: field.gid,
+                  name: field.name?.trim() || field.gid,
+                  displayValue: field.display_value?.trim() || null,
+                  isId: isIdField(field),
+                  selections: (field.enum_value
+                    ? [field.enum_value]
+                    : (field.multi_enum_values ?? [])
+                  ).map(mapChoice),
+                })),
+              comments,
+              subtasks: prefetchedSubtasks ?? lateSubtasks,
+            } satisfies AsanaTaskDetail;
+          }),
+        input.forceRefresh === true,
+      );
     },
   );
 
   const postComment: AsanaService["Service"]["postComment"] = Effect.fn("AsanaService.postComment")(
     function* (input) {
+      const token = yield* requireToken("postComment");
       const encodedGid = encodeURIComponent(input.taskGid);
       const response = yield* send("postComment", WireStoryResponse, {
         method: "POST",
         path: `/tasks/${encodedGid}/stories`,
         query: { opt_fields: STORY_OPT_FIELDS },
         body: { data: { text: input.text } },
+        token,
       });
+      taskDetailCache.delete(`${token}\0${input.taskGid}`);
       return {
         comment: mapWireStory(response.data),
       } satisfies AsanaPostCommentResult;

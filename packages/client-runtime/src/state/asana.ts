@@ -1,8 +1,17 @@
-import { AsanaServiceError, WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AsanaMyTasksResult,
+  AsanaServiceError,
+  WS_METHODS,
+  type AsanaMyTasksInput,
+  type AsanaTaskDetailInput,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { Atom } from "effect/reactivity";
+import type { Atom, AtomRegistry } from "effect/reactivity";
 
+import { request } from "../rpc/client.ts";
+import { persistQuery } from "./queryPersistence.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
@@ -11,22 +20,76 @@ import {
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 
+const STATUS_STALE_TIME_MS = 60_000;
+const STATUS_IDLE_TTL_MS = 2 * 60_000;
+const MY_TASKS_STALE_TIME_MS = 30_000;
+const MY_TASKS_IDLE_TTL_MS = 2 * 60_000;
+const TASK_DETAIL_STALE_TIME_MS = 45_000;
+const TASK_DETAIL_IDLE_TTL_MS = 90_000;
+
+const persistAsanaMyTasks = persistQuery(AsanaMyTasksResult);
+
+function myTasksRefreshKey(input: AsanaMyTasksInput): string {
+  return `${input.workspaceGid ?? ""}\0${input.includeCompleted === true ? "1" : "0"}`;
+}
+
 export function createAsanaEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
 ) {
   const commandScheduler = createAtomCommandScheduler();
+  const forceRefreshMyTasksKeys = new Set<string>();
+  const forceRefreshTaskDetailKeys = new Set<string>();
+
   const status = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:asana:status",
     tag: WS_METHODS.asanaStatus,
+    staleTimeMs: STATUS_STALE_TIME_MS,
+    idleTtlMs: STATUS_IDLE_TTL_MS,
   });
   const myTasks = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:asana:my-tasks",
     tag: WS_METHODS.asanaMyTasks,
+    persistence: persistAsanaMyTasks,
+    staleTimeMs: MY_TASKS_STALE_TIME_MS,
+    idleTtlMs: MY_TASKS_IDLE_TTL_MS,
+    execute: (input) => {
+      const key = myTasksRefreshKey(input);
+      const forceRefresh = forceRefreshMyTasksKeys.delete(key);
+      return request(
+        WS_METHODS.asanaMyTasks,
+        forceRefresh ? { ...input, forceRefresh: true } : input,
+      );
+    },
   });
   const taskDetail = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:asana:task-detail",
     tag: WS_METHODS.asanaTaskDetail,
+    staleTimeMs: TASK_DETAIL_STALE_TIME_MS,
+    idleTtlMs: TASK_DETAIL_IDLE_TTL_MS,
+    execute: (input) => {
+      const forceRefresh = forceRefreshTaskDetailKeys.delete(input.taskGid);
+      return request(
+        WS_METHODS.asanaTaskDetail,
+        forceRefresh ? { ...input, forceRefresh: true } : input,
+      );
+    },
   });
+
+  const refreshMyTasks = (
+    registry: AtomRegistry.AtomRegistry,
+    target: { readonly environmentId: EnvironmentId; readonly input: AsanaMyTasksInput },
+  ) => {
+    forceRefreshMyTasksKeys.add(myTasksRefreshKey(target.input));
+    registry.refresh(myTasks(target));
+  };
+
+  const refreshTaskDetail = (
+    registry: AtomRegistry.AtomRegistry,
+    target: { readonly environmentId: EnvironmentId; readonly input: AsanaTaskDetailInput },
+  ) => {
+    forceRefreshTaskDetailKeys.add(target.input.taskGid);
+    registry.refresh(taskDetail(target));
+  };
 
   const serialPerEnvironment = {
     mode: "serial" as const,
@@ -37,6 +100,8 @@ export function createAsanaEnvironmentAtoms<R, E>(
     status,
     myTasks,
     taskDetail,
+    refreshMyTasks,
+    refreshTaskDetail,
     connect: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:asana:connect",
       tag: WS_METHODS.asanaConnect,
@@ -63,12 +128,10 @@ export function createAsanaEnvironmentAtoms<R, E>(
       scheduler: commandScheduler,
       onSettled: (target, registry) =>
         Effect.sync(() => {
-          registry.refresh(
-            taskDetail({
-              environmentId: target.environmentId,
-              input: { taskGid: target.input.taskGid },
-            }),
-          );
+          refreshTaskDetail(registry, {
+            environmentId: target.environmentId,
+            input: { taskGid: target.input.taskGid },
+          });
         }),
     }),
   };

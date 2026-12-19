@@ -1,9 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import {
   asanaTaskDisplayKey,
   asanaTaskDisplayTitle,
   findMatchingAsanaThread,
   matchAsanaTaskProject,
+  type AsanaProjectMatch,
   type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -13,12 +15,9 @@ import {
   type AsanaTaskSummary,
   type AsanaUser,
   type EnvironmentId,
-  type ModelSelection,
   type ProjectId,
-  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckCircle2Icon,
@@ -30,7 +29,8 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { asanaEnvironment } from "../../state/asana";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { asanaEnvironment, asanaHasOlderSettledAtom } from "../../state/asana";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -59,12 +59,8 @@ interface AsanaTaskDetailPanelProps {
   readonly viewer: AsanaUser | null;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
+  readonly matchedProject: AsanaProjectMatch<EnvironmentProject> | null;
   readonly matchedThread: AsanaThreadMatch | null;
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly settings: UnifiedSettings;
-  readonly resolveDefaultModelSelection: (
-    project: EnvironmentProject | null,
-  ) => ModelSelection | null;
   readonly launching: boolean;
   readonly savingMapping: boolean;
   readonly onClose: () => void;
@@ -80,10 +76,8 @@ export function AsanaTaskDetailPanel({
   viewer,
   projects,
   projectMappings,
+  matchedProject,
   matchedThread,
-  providers,
-  settings,
-  resolveDefaultModelSelection,
   launching,
   savingMapping,
   onClose,
@@ -100,14 +94,15 @@ export function AsanaTaskDetailPanel({
       input: { taskGid: task.gid },
     }),
   );
+  const hasOlderSettled = useAtomValue(asanaHasOlderSettledAtom(environmentId));
   const detail = detailQuery.data;
   const activeTask = detail?.task ?? task;
   const displayKey = asanaTaskDisplayKey(activeTask);
-  const displayTitle = asanaTaskDisplayTitle(activeTask);
+  const displayTitle = asanaTaskDisplayTitle(activeTask, displayKey);
 
-  // Also check older settled threads on the server when no loaded shell matched this fingerprint ID.
+  // Only search older settled threads when the environment actually leaves older threads out of the shell.
   const olderSettledQuery = useEnvironmentQuery(
-    matchedThread === null && displayKey !== null && displayKey.length >= 2
+    hasOlderSettled && matchedThread === null && displayKey !== null && displayKey.length >= 2
       ? orchestrationEnvironment.threadSearch({
           environmentId,
           input: {
@@ -121,17 +116,25 @@ export function AsanaTaskDetailPanel({
   );
 
   const olderMatchedThread =
-    matchedThread !== null
+    matchedThread !== null || !hasOlderSettled
       ? null
       : findMatchingAsanaThread({
           task: activeTask,
-          preferredProjectId: matchAsanaTaskProject(activeTask, projects, projectMappings)?.project
-            .id,
+          preferredProjectId: (
+            matchedProject ?? matchAsanaTaskProject(activeTask, projects, projectMappings)
+          )?.project.id,
           threads: (olderSettledQuery.data?.threads ?? [])
             .filter((thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage))
             .map(toAsanaMatchableThreadFromWire),
         });
   const effectiveMatchedThread = matchedThread ?? olderMatchedThread;
+
+  const refreshDetail = () => {
+    asanaEnvironment.refreshTaskDetail(appAtomRegistry, {
+      environmentId,
+      input: { taskGid: task.gid },
+    });
+  };
 
   const postComment = useAtomCommand(asanaEnvironment.postComment, { reportFailure: false });
   const [commentDraft, setCommentDraft] = useState("");
@@ -193,7 +196,7 @@ export function AsanaTaskDetailPanel({
               variant="ghost"
               aria-label={gt`Refresh task details`}
               disabled={detailQuery.isPending}
-              onClick={detailQuery.refresh}
+              onClick={refreshDetail}
             >
               <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
             </Button>
@@ -238,10 +241,8 @@ export function AsanaTaskDetailPanel({
               task={activeTask}
               projects={projects}
               projectMappings={projectMappings}
+              matchedProject={matchedProject}
               matchedThread={effectiveMatchedThread}
-              providers={providers}
-              settings={settings}
-              resolveDefaultModelSelection={resolveDefaultModelSelection}
               launching={launching}
               savingMapping={savingMapping}
               onSaveMapping={onSaveMapping}
@@ -261,7 +262,7 @@ export function AsanaTaskDetailPanel({
           {detailQuery.error !== null && detail === null ? (
             <div className="flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
               <span>{detailQuery.error}</span>
-              <Button size="xs" variant="outline" onClick={detailQuery.refresh}>
+              <Button size="xs" variant="outline" onClick={refreshDetail}>
                 <T>Retry</T>
               </Button>
             </div>

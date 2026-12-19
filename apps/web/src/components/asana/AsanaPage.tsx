@@ -1,16 +1,18 @@
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
-  findMatchingAsanaThread,
-  matchAsanaTaskProject,
+  asanaTaskDisplayKey,
+  asanaTaskDisplayTitle,
+  createAsanaProjectMatcher,
+  DEFAULT_ASANA_QUICK_RUN_OPTIONS,
+  type AsanaProjectMatch,
+  type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  isListedThreadLineage,
-  type AsanaTaskSummary,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { AsanaTaskSummary, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import {
   ArrowDownUpIcon,
@@ -23,15 +25,22 @@ import {
   SettingsIcon,
   XIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useEffectEvent, useState } from "react";
+import { Fragment, memo, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
-import { useNowMinute } from "~/hooks/useNowMinute";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
-import { asanaEnvironment } from "~/state/asana";
-import { useProjects, useQuietThreadShells } from "~/state/entities";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  asanaEnvironment,
+  asanaEnvironmentProjectsAtom,
+  asanaThreadIndexAtom,
+  useTodayIso,
+  type AsanaOverviewThread,
+} from "~/state/asana";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -60,90 +69,176 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
+import { Popover, PopoverPopup } from "../ui/popover";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Separator } from "../ui/separator";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
+import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
 import { AsanaTaskDetailPanel } from "./AsanaTaskDetailPanel";
 import { AsanaTaskRow } from "./AsanaTaskRow";
-import { toAsanaMatchableThread, useAsanaQuickRun } from "./useAsanaQuickRun";
+import { useAsanaQuickRun } from "./useAsanaQuickRun";
 
 const ASANA_PAT_HELP_URL = "https://app.asana.com/0/my-apps";
 const LIVE_POLL_INTERVAL_MS = 60_000;
 const ALL_PROJECTS_FILTER = "__all__";
+const EMPTY_TASKS: ReadonlyArray<AsanaTaskSummary> = Object.freeze([]);
+const EMPTY_MAPPINGS: Readonly<Record<string, ProjectId>> = Object.freeze({});
+const EMPTY_PREFETCH_ATOM = Atom.make(null).pipe(Atom.withLabel("web-asana-prefetch:empty"));
+const PREFETCH_HOVER_DELAY_MS = 100;
+
+interface PrefetchTarget {
+  readonly environmentId: EnvironmentId;
+  readonly taskGid: string;
+}
+
+const asanaPrefetchTargetAtom = Atom.make<PrefetchTarget | null>(null).pipe(
+  Atom.withLabel("web-asana-prefetch:target"),
+);
+
+const taskDisplayMetaCache = new WeakMap<
+  AsanaTaskSummary,
+  { readonly displayKey: string | null; readonly displayTitle: string }
+>();
+const taskSearchTextCache = new WeakMap<AsanaTaskSummary, string>();
+
+function getTaskDisplayMeta(task: AsanaTaskSummary) {
+  let cached = taskDisplayMetaCache.get(task);
+  if (cached === undefined) {
+    const displayKey = asanaTaskDisplayKey(task);
+    cached = { displayKey, displayTitle: asanaTaskDisplayTitle(task, displayKey) };
+    taskDisplayMetaCache.set(task, cached);
+  }
+  return cached;
+}
+
+function getTaskSearchText(task: AsanaTaskSummary): string {
+  let cached = taskSearchTextCache.get(task);
+  if (cached === undefined) {
+    const parts: Array<string> = [task.name];
+    if (task.customId) parts.push(task.customId);
+    if (task.notes) parts.push(task.notes);
+    if (task.assigneeSectionName) parts.push(task.assigneeSectionName);
+    for (const project of task.projects) parts.push(project.name);
+    for (const tag of task.tags) parts.push(tag.name);
+    cached = parts.join(" ").toLowerCase();
+    taskSearchTextCache.set(task, cached);
+  }
+  return cached;
+}
+
+const VIRTUALIZE_THRESHOLD = 36;
+const SCROLL_BUCKET_PX = 168;
+const VIEWPORT_BUCKET_PX = 100;
+const DEFAULT_VIEWPORT_HEIGHT_PX = 900;
+const VIRTUAL_OVERSCAN_PX = 380;
+const ESTIMATED_GROUP_HEADER_HEIGHT_PX = 28;
+const ESTIMATED_GROUP_GAP_PX = 12;
+const ESTIMATED_TASK_ROW_HEIGHT_PX = 57;
+
+const nameCollator = new Intl.Collator(undefined, { sensitivity: "base" });
 
 type GroupByMode = "section" | "project";
 type SortMode = "project" | "due" | "modified" | "name";
 
+interface PreparedAsanaTask {
+  readonly task: AsanaTaskSummary;
+  readonly displayKey: string | null;
+  readonly displayTitle: string;
+  readonly primaryProjectName: string;
+  readonly matchedProject: AsanaProjectMatch<EnvironmentProject> | null;
+  readonly resolvedProject: EnvironmentProject | null;
+  readonly matchedThread: AsanaThreadMatch<AsanaOverviewThread> | null;
+}
+
+type AsanaListItem =
+  | {
+      readonly kind: "group";
+      readonly key: string;
+      readonly label: string;
+      readonly count: number;
+      readonly isFirst: boolean;
+      readonly height: number;
+    }
+  | {
+      readonly kind: "task";
+      readonly key: string;
+      readonly entry: PreparedAsanaTask;
+      readonly showSeparator: boolean;
+      readonly height: number;
+    };
+
 function compareDueDates(a: AsanaTaskSummary, b: AsanaTaskSummary): number {
   if (a.dueOn && b.dueOn) {
-    const cmp = a.dueOn.localeCompare(b.dueOn);
-    if (cmp !== 0) return cmp;
+    if (a.dueOn < b.dueOn) return -1;
+    if (a.dueOn > b.dueOn) return 1;
   } else if (a.dueOn) {
     return -1;
   } else if (b.dueOn) {
     return 1;
   }
-  return (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "");
+  const aMod = a.modifiedAt ?? "";
+  const bMod = b.modifiedAt ?? "";
+  if (bMod < aMod) return -1;
+  if (bMod > aMod) return 1;
+  return 0;
 }
 
-function sortTasks(
-  tasks: ReadonlyArray<AsanaTaskSummary>,
+function sortPreparedTasks(
+  tasks: ReadonlyArray<PreparedAsanaTask>,
   sortBy: SortMode,
-): Array<AsanaTaskSummary> {
+): Array<PreparedAsanaTask> {
   const copy = [...tasks];
   copy.sort((a, b) => {
-    if (a.completed !== b.completed) return a.completed ? 1 : -1;
+    if (a.task.completed !== b.task.completed) return a.task.completed ? 1 : -1;
     if (sortBy === "project") {
-      const aProject = a.projects[0]?.name ?? "";
-      const bProject = b.projects[0]?.name ?? "";
-      if (aProject && !bProject) return -1;
-      if (!aProject && bProject) return 1;
-      const projectCmp = aProject.localeCompare(bProject);
+      if (a.primaryProjectName && !b.primaryProjectName) return -1;
+      if (!a.primaryProjectName && b.primaryProjectName) return 1;
+      const projectCmp = nameCollator.compare(a.primaryProjectName, b.primaryProjectName);
       if (projectCmp !== 0) return projectCmp;
-      return compareDueDates(a, b);
+      return compareDueDates(a.task, b.task);
     }
     if (sortBy === "due") {
-      return compareDueDates(a, b);
+      return compareDueDates(a.task, b.task);
     }
     if (sortBy === "modified") {
-      return (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "");
+      const aMod = a.task.modifiedAt ?? "";
+      const bMod = b.task.modifiedAt ?? "";
+      if (bMod < aMod) return -1;
+      if (bMod > aMod) return 1;
+      return 0;
     }
-    return a.name.localeCompare(b.name);
+    return nameCollator.compare(a.task.name, b.task.name);
   });
   return copy;
 }
 
-function groupTasks(
-  tasks: ReadonlyArray<AsanaTaskSummary>,
+function groupAndFlattenTasks(
+  tasks: ReadonlyArray<PreparedAsanaTask>,
   groupBy: GroupByMode,
   fallbackGroupLabel: string,
-): ReadonlyArray<{
-  readonly key: string;
-  readonly label: string;
-  readonly tasks: Array<AsanaTaskSummary>;
-}> {
+): Array<AsanaListItem> {
   const buckets = new Map<
     string,
     {
       readonly label: string;
       readonly isFallback: boolean;
-      readonly tasks: Array<AsanaTaskSummary>;
+      readonly tasks: Array<PreparedAsanaTask>;
     }
   >();
-  for (const task of tasks) {
+  for (const item of tasks) {
     const rawLabel =
-      groupBy === "project" ? (task.projects[0]?.name ?? null) : task.assigneeSectionName;
+      groupBy === "project" ? item.primaryProjectName || null : item.task.assigneeSectionName;
     const isFallback = rawLabel === null;
     const label = rawLabel ?? fallbackGroupLabel;
     const key = isFallback ? "__fallback__" : label.toLowerCase();
     const existing = buckets.get(key);
     if (existing) {
-      existing.tasks.push(task);
+      existing.tasks.push(item);
     } else {
-      buckets.set(key, { label, isFallback, tasks: [task] });
+      buckets.set(key, { label, isFallback, tasks: [item] });
     }
   }
   const entries = [...buckets.entries()].map(([key, bucket]) => ({
@@ -155,23 +250,72 @@ function groupTasks(
   if (groupBy === "project") {
     entries.sort((a, b) => {
       if (a.isFallback !== b.isFallback) return a.isFallback ? 1 : -1;
-      return a.label.localeCompare(b.label);
+      return nameCollator.compare(a.label, b.label);
     });
   }
-  return entries.map(({ key, label, tasks: bucketTasks }) => ({
-    key,
-    label,
-    tasks: bucketTasks,
-  }));
+
+  const items: Array<AsanaListItem> = [];
+  for (let groupIndex = 0; groupIndex < entries.length; groupIndex += 1) {
+    const group = entries[groupIndex]!;
+    const isFirst = groupIndex === 0;
+    items.push({
+      kind: "group",
+      key: `group:${group.key}`,
+      label: group.label,
+      count: group.tasks.length,
+      isFirst,
+      height: ESTIMATED_GROUP_HEADER_HEIGHT_PX + (isFirst ? 0 : ESTIMATED_GROUP_GAP_PX),
+    });
+    for (let taskIndex = 0; taskIndex < group.tasks.length; taskIndex += 1) {
+      const entry = group.tasks[taskIndex]!;
+      items.push({
+        kind: "task",
+        key: entry.task.gid,
+        entry,
+        showSeparator: taskIndex > 0,
+        height: ESTIMATED_TASK_ROW_HEIGHT_PX,
+      });
+    }
+  }
+  return items;
 }
+
+function findOffsetIndex(offsets: ReadonlyArray<number>, targetPx: number): number {
+  let lo = 0;
+  let hi = offsets.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid]! < targetPx) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/**
+ * Mounts the hovered/pressed task detail atom in a leaf component without subscribing `AsanaPage`
+ * to either the prefetch target or query state, causing zero parent re-renders.
+ */
+const AsanaTaskPrefetcher = memo(function AsanaTaskPrefetcher() {
+  const target = useAtomValue(asanaPrefetchTargetAtom);
+  useAtomMount(
+    target !== null
+      ? asanaEnvironment.taskDetail({
+          environmentId: target.environmentId,
+          input: { taskGid: target.taskGid },
+        })
+      : EMPTY_PREFETCH_ATOM,
+  );
+  return null;
+});
 
 export function AsanaPage() {
   const gt = useGT();
   const navigate = useNavigate();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const allProjects = useProjects();
-  const allThreadShells = useQuietThreadShells();
 
   const [selectedEnvironmentOverride, setSelectedEnvironmentOverride] =
     useState<EnvironmentId | null>(null);
@@ -184,6 +328,10 @@ export function AsanaPage() {
     environments[0]?.environmentId ??
     null;
 
+  const environmentProjects = useAtomValue(asanaEnvironmentProjectsAtom(environmentId));
+  const threadIndex = useAtomValue(asanaThreadIndexAtom(environmentId));
+  const todayIso = useTodayIso();
+
   const [workspaceOverride, setWorkspaceOverride] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [workingOnly, setWorkingOnly] = useState(false);
@@ -191,18 +339,36 @@ export function AsanaPage() {
   const [groupBy, setGroupBy] = useState<GroupByMode>("project");
   const [sortBy, setSortBy] = useState<SortMode>("project");
   const [selectedTaskGid, setSelectedTaskGid] = useState<string | null>(null);
+  const [quickRunPopover, setQuickRunPopover] = useState<{
+    readonly taskGid: string;
+    readonly anchor: HTMLElement;
+  } | null>(null);
 
   const [tokenDraft, setTokenDraft] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [savingMapping, setSavingMapping] = useState(false);
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [scrollBucket, setScrollBucket] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT_PX);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending hover prefetch timer and target atom when leaving /asana
+  useEffect(() => {
+    return () => {
+      clearTimeout(prefetchTimerRef.current);
+      appAtomRegistry.set(asanaPrefetchTargetAtom, null);
+    };
+  }, []);
+
+  const tasksQueryInput = workspaceOverride ? { workspaceGid: workspaceOverride } : {};
   const tasksQuery = useEnvironmentQuery(
     environmentId === null
       ? null
       : asanaEnvironment.myTasks({
           environmentId,
-          input: workspaceOverride ? { workspaceGid: workspaceOverride } : {},
+          input: tasksQueryInput,
         }),
   );
 
@@ -210,106 +376,226 @@ export function AsanaPage() {
   const setConfig = useAtomCommand(asanaEnvironment.setConfig, { reportFailure: false });
   const quickRun = useAsanaQuickRun(environmentId);
 
+  const forceRefreshTasks = useStableCallback(() => {
+    if (environmentId === null) return;
+    asanaEnvironment.refreshMyTasks(appAtomRegistry, {
+      environmentId,
+      input: workspaceOverride ? { workspaceGid: workspaceOverride } : {},
+    });
+  });
+
   const refreshLive = useEffectEvent(() => {
-    if (!tasksQuery.isPending) tasksQuery.refresh();
+    if (!tasksQuery.isPending) forceRefreshTasks();
   });
 
   useLiveRefresh(
     () => {
       refreshLive();
     },
-    { key: `${environmentId ?? "none"}:${workspaceOverride ?? ""}` },
+    {
+      enabled: environmentId !== null,
+      key: `${environmentId ?? "none"}:${workspaceOverride ?? ""}`,
+      intervalMs: LIVE_POLL_INTERVAL_MS,
+    },
   );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls live Asana tasks every 60s while the window is visible
-  useEffect(() => {
-    if (environmentId === null) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        refreshLive();
-      }
-    }, LIVE_POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [environmentId]);
 
   const data = tasksQuery.data;
   const connection = data?.connection ?? null;
-  const allTasks = data?.tasks.filter((task) => !task.completed) ?? [];
-  const environmentProjects = allProjects.filter(
-    (project) => project.environmentId === environmentId && project.isScratch !== true,
-  );
-  const environmentThreads = allThreadShells
-    .filter(
-      (thread) =>
-        thread.environmentId === environmentId &&
-        thread.archivedAt === null &&
-        isListedThreadLineage(thread.lineage),
-    )
-    .map(toAsanaMatchableThread);
-  const projectMappings = connection?.projectMappings ?? {};
+  const rawTasks = data?.tasks ?? EMPTY_TASKS;
+  const projectMappings = connection?.projectMappings ?? EMPTY_MAPPINGS;
 
-  const matches = new Map(
-    allTasks.map((task) => {
-      const matchedProject = matchAsanaTaskProject(task, environmentProjects, projectMappings);
-      const match = findMatchingAsanaThread({
-        task,
-        threads: environmentThreads,
-        preferredProjectId: matchedProject?.project.id,
-      });
-      return [task.gid, match] as const;
-    }),
-  );
+  const projectById = new Map<ProjectId, EnvironmentProject>();
+  for (const project of environmentProjects) {
+    projectById.set(project.id, project);
+  }
+  const projectMatcher = createAsanaProjectMatcher(environmentProjects, projectMappings);
 
-  const asanaProjectOptions = (() => {
-    const map = new Map<string, string>();
-    for (const task of allTasks) {
-      for (const project of task.projects) {
-        if (!map.has(project.gid)) map.set(project.gid, project.name);
-      }
+  const preparedTasks: Array<PreparedAsanaTask> = [];
+  const preparedByGid = new Map<string, PreparedAsanaTask>();
+  const asanaProjectMap = new Map<string, string>();
+  for (const task of rawTasks) {
+    if (task.completed) continue;
+    const { displayKey, displayTitle } = getTaskDisplayMeta(task);
+    const matchedProject = projectMatcher.match(task);
+    const matchedThread = threadIndex.findMatch({
+      task,
+      fingerprintId: displayKey,
+      preferredProjectId: matchedProject?.project.id,
+    });
+    const resolvedProject =
+      matchedProject?.project ??
+      (matchedThread ? (projectById.get(matchedThread.thread.projectId) ?? null) : null);
+    const prepared: PreparedAsanaTask = {
+      task,
+      displayKey,
+      displayTitle,
+      primaryProjectName: task.projects[0]?.name ?? "",
+      matchedProject,
+      resolvedProject,
+      matchedThread,
+    };
+    preparedTasks.push(prepared);
+    preparedByGid.set(task.gid, prepared);
+    for (const project of task.projects) {
+      if (!asanaProjectMap.has(project.gid)) asanaProjectMap.set(project.gid, project.name);
     }
-    return [...map.entries()]
-      .map(([gid, name]) => ({ gid, name }))
-      .toSorted((a, b) => a.name.localeCompare(b.name));
-  })();
+  }
+
+  const asanaProjectOptions = [...asanaProjectMap.entries()]
+    .map(([gid, name]) => ({ gid, name }))
+    .toSorted((a, b) => nameCollator.compare(a.name, b.name));
 
   const queryNormalized = searchQuery.trim().toLowerCase();
-  const matchingTasks = sortTasks(
-    allTasks.filter((task) => {
+  const matchingTasks = sortPreparedTasks(
+    preparedTasks.filter((entry) => {
       if (
         asanaProjectFilter !== ALL_PROJECTS_FILTER &&
-        !task.projects.some((project) => project.gid === asanaProjectFilter)
+        !entry.task.projects.some((project) => project.gid === asanaProjectFilter)
       ) {
         return false;
       }
       if (!queryNormalized) return true;
-      const haystack = [
-        task.name,
-        task.customId ?? "",
-        task.notes,
-        task.assigneeSectionName ?? "",
-        ...task.projects.map((project) => project.name),
-        ...task.tags.map((tag) => tag.name),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(queryNormalized);
+      return getTaskSearchText(entry.task).includes(queryNormalized);
     }),
     sortBy,
   );
 
-  const workingTasks = matchingTasks.filter((task) => matches.get(task.gid)?.thread.working);
+  const workingTasks = matchingTasks.filter((entry) => entry.matchedThread?.thread.working);
   const filteredTasks = workingOnly ? workingTasks : matchingTasks;
-  const grouped = groupTasks(
+  const listItems = groupAndFlattenTasks(
     filteredTasks,
     groupBy,
     groupBy === "project" ? gt`No project` : gt`Recently assigned`,
   );
 
-  const selectedTask =
-    selectedTaskGid === null
-      ? null
-      : (allTasks.find((task) => task.gid === selectedTaskGid) ?? null);
-  const todayIso = useNowMinute().slice(0, 10);
+  const resetScrollTop = () => {
+    const element = scrollRef.current;
+    if (element !== null && element.scrollTop !== 0) {
+      element.scrollTop = 0;
+    }
+    setScrollBucket(0);
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks quantized viewport scroll and resize for flow-layout virtualization
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (element === null) return;
+    let rafId = 0;
+    const syncScroll = () => {
+      rafId = 0;
+      const nextBucket = Math.floor(element.scrollTop / SCROLL_BUCKET_PX);
+      setScrollBucket((current) => (current === nextBucket ? current : nextBucket));
+    };
+    const onScroll = () => {
+      if (rafId === 0) rafId = window.requestAnimationFrame(syncScroll);
+    };
+    const stopObservingResize = observeResize(element, (entries) => {
+      const height = entries[0]?.contentRect.height ?? element.clientHeight;
+      if (height <= 0) return;
+      const nextHeight = Math.max(400, Math.ceil(height / VIEWPORT_BUCKET_PX) * VIEWPORT_BUCKET_PX);
+      setViewportHeight((current) => (current === nextHeight ? current : nextHeight));
+    });
+    element.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      element.removeEventListener("scroll", onScroll);
+      stopObservingResize();
+    };
+  }, []);
+
+  const shouldVirtualize = listItems.length > VIRTUALIZE_THRESHOLD;
+  let visibleItems: ReadonlyArray<AsanaListItem> = listItems;
+  let topSpacerPx = 0;
+  let bottomSpacerPx = 0;
+  if (shouldVirtualize) {
+    const offsets = new Array<number>(listItems.length + 1);
+    offsets[0] = 0;
+    for (let i = 0; i < listItems.length; i += 1) {
+      offsets[i + 1] = offsets[i]! + listItems[i]!.height;
+    }
+    const totalHeight = offsets[listItems.length]!;
+    const rawScrollTop = scrollBucket * SCROLL_BUCKET_PX;
+    const clampedScrollTop = Math.min(rawScrollTop, Math.max(0, totalHeight - viewportHeight));
+    const windowStartPx = Math.max(0, clampedScrollTop - VIRTUAL_OVERSCAN_PX);
+    const windowEndPx = clampedScrollTop + viewportHeight + VIRTUAL_OVERSCAN_PX;
+    const startIndex = Math.max(0, findOffsetIndex(offsets, windowStartPx) - 1);
+    const endIndex = Math.min(listItems.length, findOffsetIndex(offsets, windowEndPx) + 1);
+    topSpacerPx = offsets[startIndex]!;
+    bottomSpacerPx = totalHeight - offsets[endIndex]!;
+    visibleItems = listItems.slice(startIndex, endIndex);
+  }
+
+  const selectedEntry =
+    selectedTaskGid === null ? null : (preparedByGid.get(selectedTaskGid) ?? null);
+  const quickRunEntry =
+    quickRunPopover === null ? null : (preparedByGid.get(quickRunPopover.taskGid) ?? null);
+
+  const handleSelectTask = useStableCallback((gid: string) => {
+    setSelectedTaskGid((current) => (current === gid ? null : gid));
+  });
+
+  const handleHoverIntent = useStableCallback((gid: string | null) => {
+    clearTimeout(prefetchTimerRef.current);
+    if (gid === null || environmentId === null) return;
+    const targetEnvironmentId = environmentId;
+    prefetchTimerRef.current = setTimeout(() => {
+      appAtomRegistry.set(asanaPrefetchTargetAtom, {
+        environmentId: targetEnvironmentId,
+        taskGid: gid,
+      });
+    }, PREFETCH_HOVER_DELAY_MS);
+  });
+
+  const handlePrefetchImmediate = useStableCallback((gid: string) => {
+    clearTimeout(prefetchTimerRef.current);
+    if (environmentId === null) return;
+    appAtomRegistry.set(asanaPrefetchTargetAtom, {
+      environmentId,
+      taskGid: gid,
+    });
+  });
+
+  const handleOpenQuickRun = useStableCallback((taskGid: string, anchor: HTMLElement) => {
+    setQuickRunPopover((current) => (current?.taskGid === taskGid ? null : { taskGid, anchor }));
+  });
+
+  const handleInstantRun = useStableCallback(
+    (
+      task: AsanaTaskSummary,
+      resolvedProject: EnvironmentProject | null,
+      matchedThread: AsanaThreadMatch<AsanaOverviewThread> | null,
+      optionsAnchor: HTMLElement | null,
+    ) => {
+      if (matchedThread !== null) {
+        if (matchedThread.thread.running) {
+          void quickRun.openExistingThread(matchedThread.thread.id);
+          return;
+        }
+        void quickRun.quickRun({
+          task,
+          project: resolvedProject,
+          options: DEFAULT_ASANA_QUICK_RUN_OPTIONS,
+          envMode: "worktree",
+          modelSelection: null,
+          continueThread: matchedThread.thread,
+        });
+        return;
+      }
+      if (!resolvedProject) {
+        if (optionsAnchor !== null) {
+          setQuickRunPopover({ taskGid: task.gid, anchor: optionsAnchor });
+        }
+        return;
+      }
+      // Leave continueThread undefined so quickRun also checks older settled threads on the server.
+      void quickRun.quickRun({
+        task,
+        project: resolvedProject,
+        options: DEFAULT_ASANA_QUICK_RUN_OPTIONS,
+        envMode: "worktree",
+      });
+    },
+  );
 
   const handleConnect = async () => {
     const token = tokenDraft.trim();
@@ -327,7 +613,7 @@ export function AsanaPage() {
       return;
     }
     setTokenDraft("");
-    tasksQuery.refresh();
+    forceRefreshTasks();
   };
 
   const handleWorkspaceChange = async (workspaceGid: string | null) => {
@@ -335,55 +621,63 @@ export function AsanaPage() {
     setWorkspaceOverride(workspaceGid);
     setWorkingOnly(false);
     setAsanaProjectFilter(ALL_PROJECTS_FILTER);
+    resetScrollTop();
     await setConfig({
       environmentId,
       input: { workspaceGid },
     });
-    tasksQuery.refresh();
+    asanaEnvironment.refreshMyTasks(appAtomRegistry, {
+      environmentId,
+      input: { workspaceGid },
+    });
   };
 
-  const handleSaveMapping = async (asanaProjectGid: string, projectId: ProjectId) => {
-    if (environmentId === null || savingMapping) return;
-    setSavingMapping(true);
-    const result = await setConfig({
-      environmentId,
-      input: { projectMappings: { [asanaProjectGid]: projectId } },
-    });
-    setSavingMapping(false);
-    if (result._tag === "Failure") {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: gt`Could not save project mapping`,
-        description: asanaErrorMessage(error) ?? gt`The server refused the update.`,
+  const handleSaveMapping = useStableCallback(
+    async (asanaProjectGid: string, projectId: ProjectId) => {
+      if (environmentId === null || savingMapping) return;
+      setSavingMapping(true);
+      const result = await setConfig({
+        environmentId,
+        input: { projectMappings: { [asanaProjectGid]: projectId } },
       });
-      return;
-    }
-    tasksQuery.refresh();
-    toastManager.add({
-      type: "success",
-      title: gt`Saved Asana project mapping`,
-    });
-  };
+      setSavingMapping(false);
+      if (result._tag === "Failure") {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not save project mapping`,
+          description: asanaErrorMessage(error) ?? gt`The server refused the update.`,
+        });
+        return;
+      }
+      forceRefreshTasks();
+      toastManager.add({
+        type: "success",
+        title: gt`Saved Asana project mapping`,
+      });
+    },
+  );
 
   const isConnected = connection !== null && connection.connected && connection.user !== null;
   const activeFilterCount = asanaProjectFilter !== ALL_PROJECTS_FILTER ? 1 : 0;
+  const hasProjects = environmentProjects.length > 0;
 
   return (
     <SidebarInset
       {...workspaceAreaProps("asana", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
+      <AsanaTaskPrefetcher />
       <div className="relative flex min-h-0 flex-1">
         <div
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background",
-            selectedTask !== null && "max-lg:hidden",
+            selectedEntry !== null && "max-lg:hidden",
           )}
         >
           <WorkspacePageHeader
             electron={isElectron}
-            reserveNativeControls={selectedTask === null}
+            reserveNativeControls={selectedEntry === null}
             className="relative bg-background"
           >
             <WorkspaceBreadcrumb ariaLabel={gt`Asana breadcrumb`}>
@@ -407,7 +701,9 @@ export function AsanaPage() {
                     if (value) {
                       setSelectedEnvironmentOverride(value as EnvironmentId);
                       setSelectedTaskGid(null);
+                      setQuickRunPopover(null);
                       setWorkingOnly(false);
+                      resetScrollTop();
                     }
                   }}
                 >
@@ -438,7 +734,10 @@ export function AsanaPage() {
             </div>
           </WorkspacePageHeader>
 
-          <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+          <div
+            ref={scrollRef}
+            className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
+          >
             <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
               {environmentId === null ? (
                 <Empty className="flex-1">
@@ -473,7 +772,7 @@ export function AsanaPage() {
                     <EmptyDescription>{tasksQuery.error}</EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
-                    <Button size="sm" variant="outline" onClick={tasksQuery.refresh}>
+                    <Button size="sm" variant="outline" onClick={forceRefreshTasks}>
                       <T>Retry</T>
                     </Button>
                   </EmptyContent>
@@ -564,11 +863,15 @@ export function AsanaPage() {
                           value={searchQuery}
                           aria-label={gt`Search assigned Asana tasks`}
                           placeholder={gt`Search assigned tasks, IDs, projects...`}
-                          onChange={(event) => setSearchQuery(event.currentTarget.value)}
+                          onChange={(event) => {
+                            setSearchQuery(event.currentTarget.value);
+                            resetScrollTop();
+                          }}
                           onKeyDown={(event) => {
                             if (event.key === "Escape" && searchQuery.length > 0) {
                               event.stopPropagation();
                               setSearchQuery("");
+                              resetScrollTop();
                             }
                           }}
                         />
@@ -579,7 +882,10 @@ export function AsanaPage() {
                           variant={workingOnly ? "info-outline" : "outline"}
                           aria-pressed={workingOnly}
                           aria-description={gt`Show only tasks with working threads`}
-                          onClick={() => setWorkingOnly(!workingOnly)}
+                          onClick={() => {
+                            setWorkingOnly(!workingOnly);
+                            resetScrollTop();
+                          }}
                         >
                           <span
                             aria-hidden
@@ -612,6 +918,7 @@ export function AsanaPage() {
                               value === "name"
                             ) {
                               setSortBy(value);
+                              resetScrollTop();
                             }
                           }}
                         >
@@ -670,26 +977,25 @@ export function AsanaPage() {
                         ) : null}
 
                         {asanaProjectOptions.length > 0 ? (
-                          <>
-                            <MenuRadioGroup
-                              value={asanaProjectFilter}
-                              onValueChange={(value) =>
-                                setAsanaProjectFilter(value || ALL_PROJECTS_FILTER)
-                              }
-                            >
-                              <MenuGroupLabel>
-                                <T>Asana project</T>
-                              </MenuGroupLabel>
-                              <MenuRadioItem value={ALL_PROJECTS_FILTER}>
-                                <T>All Asana projects</T>
+                          <MenuRadioGroup
+                            value={asanaProjectFilter}
+                            onValueChange={(value) => {
+                              setAsanaProjectFilter(value || ALL_PROJECTS_FILTER);
+                              resetScrollTop();
+                            }}
+                          >
+                            <MenuGroupLabel>
+                              <T>Asana project</T>
+                            </MenuGroupLabel>
+                            <MenuRadioItem value={ALL_PROJECTS_FILTER}>
+                              <T>All Asana projects</T>
+                            </MenuRadioItem>
+                            {asanaProjectOptions.map((project) => (
+                              <MenuRadioItem key={project.gid} value={project.gid}>
+                                {project.name}
                               </MenuRadioItem>
-                              {asanaProjectOptions.map((project) => (
-                                <MenuRadioItem key={project.gid} value={project.gid}>
-                                  {project.name}
-                                </MenuRadioItem>
-                              ))}
-                            </MenuRadioGroup>
-                          </>
+                            ))}
+                          </MenuRadioGroup>
                         ) : null}
                       </MenuPopup>
                     </Menu>
@@ -712,7 +1018,10 @@ export function AsanaPage() {
                         <MenuRadioGroup
                           value={groupBy}
                           onValueChange={(value) => {
-                            if (value === "project" || value === "section") setGroupBy(value);
+                            if (value === "project" || value === "section") {
+                              setGroupBy(value);
+                              resetScrollTop();
+                            }
                           }}
                         >
                           <MenuGroupLabel>
@@ -733,7 +1042,7 @@ export function AsanaPage() {
                       variant="outline"
                       aria-label={gt`Refresh Asana tasks`}
                       disabled={tasksQuery.isPending || environmentId === null}
-                      onClick={tasksQuery.refresh}
+                      onClick={forceRefreshTasks}
                     >
                       <RefreshIcon size="md" refreshing={tasksQuery.isPending} />
                     </Button>
@@ -768,54 +1077,56 @@ export function AsanaPage() {
                       </EmptyHeader>
                     </Empty>
                   ) : (
-                    <div className="space-y-3 pb-6">
-                      {grouped.map((group) => (
-                        <section key={group.key}>
-                          <div className="flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground/70">
+                    <div className="pb-6">
+                      {topSpacerPx > 0 ? <div aria-hidden style={{ height: topSpacerPx }} /> : null}
+                      {visibleItems.map((item) =>
+                        item.kind === "group" ? (
+                          <div
+                            key={item.key}
+                            className={cn(
+                              "flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground/70",
+                              !item.isFirst && "pt-3",
+                            )}
+                          >
                             {groupBy === "project" ? (
                               <FolderIcon aria-hidden className="size-3.5 shrink-0" />
                             ) : (
                               <LayersIcon aria-hidden className="size-3.5 shrink-0" />
                             )}
-                            <h2 className="min-w-0 truncate">{group.label}</h2>
+                            <h2 className="min-w-0 truncate">{item.label}</h2>
                             <span className="shrink-0 tabular-nums text-muted-foreground/50">
-                              {group.tasks.length}
+                              {item.count}
                             </span>
                             <Separator className="min-w-2 flex-1" />
                           </div>
-                          <div>
-                            {group.tasks.map((task, index) => (
-                              <Fragment key={task.gid}>
-                                {index > 0 ? <Separator /> : null}
-                                <AsanaTaskRow
-                                  environmentId={environmentId}
-                                  task={task}
-                                  todayIso={todayIso}
-                                  selected={selectedTask?.gid === task.gid}
-                                  groupedByProject={groupBy === "project"}
-                                  projects={environmentProjects}
-                                  projectMappings={projectMappings}
-                                  matchedThread={matches.get(task.gid) ?? null}
-                                  providers={quickRun.providers}
-                                  settings={quickRun.settings}
-                                  resolveDefaultModelSelection={
-                                    quickRun.resolveDefaultModelSelection
-                                  }
-                                  launching={quickRun.launchingTaskGid === task.gid}
-                                  savingMapping={savingMapping}
-                                  onSelect={(gid) =>
-                                    setSelectedTaskGid((current) => (current === gid ? null : gid))
-                                  }
-                                  onSaveMapping={handleSaveMapping}
-                                  onOpenThread={quickRun.openExistingThread}
-                                  onQuickRun={quickRun.quickRun}
-                                  onOpenInDraft={quickRun.openInDraft}
-                                />
-                              </Fragment>
-                            ))}
-                          </div>
-                        </section>
-                      ))}
+                        ) : (
+                          <Fragment key={item.key}>
+                            {item.showSeparator ? <Separator /> : null}
+                            <AsanaTaskRow
+                              environmentId={environmentId}
+                              task={item.entry.task}
+                              displayKey={item.entry.displayKey}
+                              displayTitle={item.entry.displayTitle}
+                              resolvedProject={item.entry.resolvedProject}
+                              hasProjects={hasProjects}
+                              todayIso={todayIso}
+                              selected={selectedEntry?.task.gid === item.entry.task.gid}
+                              quickRunOpen={quickRunPopover?.taskGid === item.entry.task.gid}
+                              groupedByProject={groupBy === "project"}
+                              matchedThread={item.entry.matchedThread}
+                              launching={quickRun.launchingTaskGid === item.entry.task.gid}
+                              onSelect={handleSelectTask}
+                              onIntent={handleHoverIntent}
+                              onPrefetchImmediate={handlePrefetchImmediate}
+                              onInstantRun={handleInstantRun}
+                              onOpenQuickRun={handleOpenQuickRun}
+                            />
+                          </Fragment>
+                        ),
+                      )}
+                      {bottomSpacerPx > 0 ? (
+                        <div aria-hidden style={{ height: bottomSpacerPx }} />
+                      ) : null}
                     </div>
                   )}
                 </>
@@ -824,19 +1135,17 @@ export function AsanaPage() {
           </div>
         </div>
 
-        {selectedTask !== null && environmentId !== null ? (
+        {selectedEntry !== null && environmentId !== null ? (
           <AsanaTaskDetailPanel
-            key={selectedTask.gid}
+            key={selectedEntry.task.gid}
             environmentId={environmentId}
-            task={selectedTask}
+            task={selectedEntry.task}
             viewer={connection?.user ?? null}
             projects={environmentProjects}
             projectMappings={projectMappings}
-            matchedThread={matches.get(selectedTask.gid) ?? null}
-            providers={quickRun.providers}
-            settings={quickRun.settings}
-            resolveDefaultModelSelection={quickRun.resolveDefaultModelSelection}
-            launching={quickRun.launchingTaskGid === selectedTask.gid}
+            matchedProject={selectedEntry.matchedProject}
+            matchedThread={selectedEntry.matchedThread}
+            launching={quickRun.launchingTaskGid === selectedEntry.task.gid}
             savingMapping={savingMapping}
             onClose={() => setSelectedTaskGid(null)}
             onSaveMapping={handleSaveMapping}
@@ -846,6 +1155,44 @@ export function AsanaPage() {
           />
         ) : null}
       </div>
+
+      {quickRunPopover !== null && quickRunEntry !== null && environmentId !== null ? (
+        <Popover
+          open
+          onOpenChange={(open) => {
+            if (!open) setQuickRunPopover(null);
+          }}
+        >
+          <PopoverPopup anchor={quickRunPopover.anchor} align="end" width="lg" padding="default">
+            <AsanaQuickRunCard
+              key={quickRunEntry.task.gid}
+              compact
+              environmentId={environmentId}
+              task={quickRunEntry.task}
+              projects={environmentProjects}
+              projectMappings={projectMappings}
+              matchedProject={quickRunEntry.matchedProject}
+              matchedThread={quickRunEntry.matchedThread}
+              launching={quickRun.launchingTaskGid === quickRunEntry.task.gid}
+              savingMapping={savingMapping}
+              onSaveMapping={handleSaveMapping}
+              onOpenThread={async (threadId) => {
+                setQuickRunPopover(null);
+                await quickRun.openExistingThread(threadId);
+              }}
+              onQuickRun={async (runInput) => {
+                const ok = await quickRun.quickRun({ task: quickRunEntry.task, ...runInput });
+                if (ok) setQuickRunPopover(null);
+                return ok;
+              }}
+              onOpenInDraft={async (draftInput) => {
+                setQuickRunPopover(null);
+                await quickRun.openInDraft({ task: quickRunEntry.task, ...draftInput });
+              }}
+            />
+          </PopoverPopup>
+        </Popover>
+      ) : null}
     </SidebarInset>
   );
 }

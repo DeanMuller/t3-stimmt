@@ -1,25 +1,29 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ASANA_QUICK_RUN_OPTIONS,
   hasAsanaFollowUpActions,
   matchAsanaTaskProject,
   type AsanaMergeTarget,
+  type AsanaProjectMatch,
   type AsanaQuickRunOptions,
   type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type {
-  AsanaTaskSummary,
-  EnvironmentId,
-  ModelSelection,
-  ProjectId,
-  RuntimeMode,
-  ServerProvider,
-  ThreadId,
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type AsanaTaskSummary,
+  type EnvironmentId,
+  type ModelSelection,
+  type ProjectId,
+  type RuntimeMode,
+  type ServerProvider,
+  type ServerSettings,
+  type ThreadId,
 } from "@t3tools/contracts";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -38,10 +42,16 @@ import {
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useMergedSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { usePaginatedBranches } from "../../state/queries";
+import {
+  EMPTY_SERVER_PROVIDERS,
+  providersIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "../../state/server";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import {
@@ -63,21 +73,30 @@ import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { AsanaThreadLink } from "./AsanaThreadLink";
 import { useAsanaBasePreference } from "./asanaWorktreeBase";
-import type { AsanaQuickRunEnvMode, AsanaQuickRunInput } from "./useAsanaQuickRun";
+import {
+  resolveAsanaDefaultModelSelection,
+  type AsanaQuickRunEnvMode,
+  type AsanaQuickRunInput,
+} from "./useAsanaQuickRun";
 
 type LaunchTargetMode = "continue" | "new";
+
+const EMPTY_MODEL_OPTIONS_BY_INSTANCE: ReturnType<typeof getCustomModelOptionsByInstance> =
+  new Map();
+const EMPTY_SERVER_SETTINGS_ATOM = Atom.make<ServerSettings | null>(null).pipe(
+  Atom.withLabel("web-asana-quick-run:empty-server-settings"),
+);
+const EMPTY_PROVIDERS_ATOM = Atom.make<ReadonlyArray<ServerProvider>>(EMPTY_SERVER_PROVIDERS).pipe(
+  Atom.withLabel("web-asana-quick-run:empty-providers"),
+);
 
 interface AsanaQuickRunCardProps {
   readonly environmentId: EnvironmentId | null;
   readonly task: AsanaTaskSummary;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
+  readonly matchedProject?: AsanaProjectMatch<EnvironmentProject> | null | undefined;
   readonly matchedThread?: AsanaThreadMatch | null | undefined;
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly settings: UnifiedSettings;
-  readonly resolveDefaultModelSelection: (
-    project: EnvironmentProject | null,
-  ) => ModelSelection | null;
   readonly launching: boolean;
   readonly savingMapping: boolean;
   readonly compact?: boolean | undefined;
@@ -92,10 +111,8 @@ export function AsanaQuickRunCard({
   task,
   projects,
   projectMappings,
+  matchedProject,
   matchedThread = null,
-  providers,
-  settings,
-  resolveDefaultModelSelection,
   launching,
   savingMapping,
   compact = false,
@@ -108,7 +125,20 @@ export function AsanaQuickRunCard({
   const messages = useMessages();
   const navigate = useNavigate();
   const managedPolicy = useManagedPolicy(environmentId);
-  const matched = matchAsanaTaskProject(task, projects, projectMappings);
+  const serverSettings =
+    useAtomValue(
+      environmentId === null
+        ? EMPTY_SERVER_SETTINGS_ATOM
+        : serverEnvironment.settingsValueAtom(environmentId),
+    ) ?? DEFAULT_SERVER_SETTINGS;
+  const settings = useMergedSettings(serverSettings);
+  const providers = useAtomValue(
+    environmentId === null ? EMPTY_PROVIDERS_ATOM : providersIgnoringCheckedAtAtom(environmentId),
+  );
+  const matched =
+    matchedProject !== undefined
+      ? matchedProject
+      : matchAsanaTaskProject(task, projects, projectMappings);
   const matchedThreadProject = matchedThread
     ? (projects.find((candidate) => candidate.id === matchedThread.thread.projectId) ?? null)
     : null;
@@ -134,19 +164,27 @@ export function AsanaQuickRunCard({
     projects[0] ??
     null;
 
-  const defaultSelection = resolveDefaultModelSelection(effectiveProject);
-  const effectiveSelection = modelSelectionOverride ?? defaultSelection;
-  const instanceEntries = providerInstanceEntriesFor(
-    providers,
-    settings,
-    effectiveProject?.id ?? null,
-  );
-  const modelOptionsByInstance = getCustomModelOptionsByInstance(
-    settings,
-    providers,
-    effectiveSelection?.instanceId,
-    effectiveSelection?.model,
-  );
+  const defaultSelection = continuingExisting
+    ? null
+    : resolveAsanaDefaultModelSelection({
+        project: effectiveProject,
+        providers,
+        serverSettings,
+      });
+  const effectiveSelection = continuingExisting
+    ? null
+    : (modelSelectionOverride ?? defaultSelection);
+  const instanceEntries = continuingExisting
+    ? []
+    : providerInstanceEntriesFor(providers, settings, effectiveProject?.id ?? null);
+  const modelOptionsByInstance = continuingExisting
+    ? EMPTY_MODEL_OPTIONS_BY_INSTANCE
+    : getCustomModelOptionsByInstance(
+        settings,
+        providers,
+        effectiveSelection?.instanceId,
+        effectiveSelection?.model,
+      );
   const activeEntry = effectiveSelection
     ? (instanceEntries.find((entry) => entry.instanceId === effectiveSelection.instanceId) ?? null)
     : null;

@@ -6,8 +6,7 @@ import { T, useGT, Var } from "gt-react";
 import { ExternalLinkIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
-import { useProjects } from "../../state/entities";
-import { asanaEnvironment } from "../../state/asana";
+import { asanaEnvironment, asanaEnvironmentProjectsAtom } from "../../state/asana";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cn } from "~/lib/utils";
@@ -29,9 +28,7 @@ export function AsanaSettingsSection({ environmentId }: { readonly environmentId
   const canEdit = useAtomValue(asanaEnvironment.connect.permissionAtom(environmentId));
   const connect = useAtomCommand(asanaEnvironment.connect, { reportFailure: false });
   const setConfig = useAtomCommand(asanaEnvironment.setConfig, { reportFailure: false });
-  const projects = useProjects().filter(
-    (project) => project.environmentId === environmentId && project.isScratch !== true,
-  );
+  const projects = useAtomValue(asanaEnvironmentProjectsAtom(environmentId));
 
   const [tokenDraft, setTokenDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -114,6 +111,8 @@ export function AsanaSettingsSection({ environmentId }: { readonly environmentId
 
   const usable = status !== null && status.connected && status.user !== null;
   const mappings = status ? Object.entries(status.projectMappings) : [];
+  const projectById =
+    mappings.length > 0 ? new Map(projects.map((candidate) => [candidate.id, candidate])) : null;
   const selectedWorkspace = status?.workspaces.find(
     (workspace) => workspace.gid === status.selectedWorkspaceGid,
   );
@@ -259,7 +258,7 @@ export function AsanaSettingsSection({ environmentId }: { readonly environmentId
           control={
             <div className="flex flex-col gap-1.5">
               {mappings.map(([asanaProjectGid, projectId]) => {
-                const project = projects.find((candidate) => candidate.id === projectId);
+                const project = projectById?.get(projectId);
                 return (
                   <div
                     key={asanaProjectGid}
