@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { ProjectId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -523,4 +523,133 @@ describe("AsanaService", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("refuses HTTP redirects on outbound Asana requests", () => {
+    const redirectModes: Array<string | undefined> = [];
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      redirectModes.push(init?.redirect);
+      if (init?.redirect === "error") throw new TypeError("fetch failed");
+      return Response.json({
+        data: { gid: "user-1", name: "Dean", email: null, workspaces: [] },
+      });
+    };
+
+    const configLayer = ServerConfig.layerTest(process.cwd(), {
+      prefix: "t3-asana-service-redirect-test-",
+    });
+    const layer = AsanaService.layer.pipe(
+      Layer.provideMerge(ServerSecretStore.layer),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          configLayer,
+          FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch))),
+          Layer.succeed(HostProcess.Environment, {}),
+        ),
+      ),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+
+    return Effect.gen(function* () {
+      const asana = yield* AsanaService.AsanaService;
+      const error = yield* Effect.flip(asana.connect({ token: "good-pat" }));
+      expect(error.reason).toBe("failed");
+      expect(redirectModes).toEqual(["error"]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("bounds story pagination by page limit, cycle detection, and comment cap", () => {
+    const storyCalls = new Map<string, number>();
+
+    const httpClient = makeFakeHttpClient(({ method, url }) => {
+      if (method === "GET" && url.pathname === "/api/1.0/users/me") {
+        return {
+          status: 200,
+          body: {
+            data: { gid: "user-1", name: "Dean", workspaces: [{ gid: "ws-1", name: "Stimmt" }] },
+          },
+        };
+      }
+      const taskMatch = /^\/api\/1\.0\/tasks\/(task-[a-z]+)$/.exec(url.pathname);
+      if (method === "GET" && taskMatch) {
+        return {
+          status: 200,
+          body: { data: { gid: taskMatch[1], name: taskMatch[1], num_subtasks: 0 } },
+        };
+      }
+      if (method === "GET" && /^\/api\/1\.0\/tasks\/task-[a-z]+\/subtasks$/.test(url.pathname)) {
+        return { status: 200, body: { data: [] } };
+      }
+      const storiesMatch = /^\/api\/1\.0\/tasks\/(task-[a-z]+)\/stories$/.exec(url.pathname);
+      if (method === "GET" && storiesMatch) {
+        const taskGid = storiesMatch[1]!;
+        const count = (storyCalls.get(taskGid) ?? 0) + 1;
+        storyCalls.set(taskGid, count);
+
+        if (taskGid === "task-cycle") {
+          return {
+            status: 200,
+            body: {
+              data: [{ gid: `c-${count}`, type: "comment", text: `Cycle ${count}` }],
+              next_page: { offset: "same-offset" },
+            },
+          };
+        }
+        if (taskGid === "task-pages") {
+          return {
+            status: 200,
+            body: {
+              data: [{ gid: `p-${count}`, type: "comment", text: `Page ${count}` }],
+              next_page: { offset: `offset-${count}` },
+            },
+          };
+        }
+        if (taskGid === "task-flood") {
+          return {
+            status: 200,
+            body: {
+              data: Array.from({ length: 600 }, (_, i) => ({
+                gid: `f-${i}`,
+                type: "comment",
+                text: `Flood ${i}`,
+              })),
+              next_page: { offset: "more" },
+            },
+          };
+        }
+      }
+      return { status: 404, body: { errors: [{ message: "Not found" }] } };
+    });
+
+    const configLayer = ServerConfig.layerTest(process.cwd(), {
+      prefix: "t3-asana-service-pagination-test-",
+    });
+    const layer = AsanaService.layer.pipe(
+      Layer.provideMerge(ServerSecretStore.layer),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          configLayer,
+          Layer.succeed(HttpClient.HttpClient, httpClient),
+          Layer.succeed(HostProcess.Environment, {}),
+        ),
+      ),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+
+    return Effect.gen(function* () {
+      const asana = yield* AsanaService.AsanaService;
+      yield* asana.connect({ token: "good-pat" });
+
+      const cycle = yield* asana.taskDetail({ taskGid: "task-cycle" });
+      expect(storyCalls.get("task-cycle")).toBe(2);
+      expect(cycle.comments).toHaveLength(2);
+
+      const paged = yield* asana.taskDetail({ taskGid: "task-pages" });
+      expect(storyCalls.get("task-pages")).toBe(5);
+      expect(paged.comments).toHaveLength(5);
+
+      const flooded = yield* asana.taskDetail({ taskGid: "task-flood" });
+      expect(storyCalls.get("task-flood")).toBe(1);
+      expect(flooded.comments).toHaveLength(500);
+    }).pipe(Effect.provide(layer));
+  });
 });

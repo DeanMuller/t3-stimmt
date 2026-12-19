@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import {
   AsanaServiceError,
   ProjectId,
@@ -43,6 +43,9 @@ const ASANA_CONFIG_FILENAME = "asana-config.json";
 const REQUEST_TIMEOUT = "30 seconds";
 const MAX_TASK_PAGES = 3;
 const TASKS_PAGE_LIMIT = 100;
+const MAX_STORY_PAGES = 5;
+const STORIES_PAGE_LIMIT = 100;
+const MAX_COMMENTS = 500;
 const RECENT_COMPLETED_WINDOW_DAYS = 14;
 const CREDENTIAL_CACHE_TTL_MS = 60_000;
 const VIEWER_CACHE_TTL_MS = 5 * 60_000;
@@ -755,7 +758,10 @@ const make = Effect.gen(function* () {
             ? base
             : base.pipe(HttpClientRequest.bodyJsonUnsafe(request.body)),
         )
-        .pipe(Effect.mapError(unreachable));
+        .pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+          Effect.mapError(unreachable),
+        );
       if (response.status < 200 || response.status >= 300) {
         return yield* refusal(operation, response);
       }
@@ -1142,12 +1148,13 @@ const make = Effect.gen(function* () {
     token: string,
   ) {
     const comments: AsanaComment[] = [];
+    const seenOffsets = new Set<string>();
     let offset: string | undefined;
-    do {
+    for (let pageIndex = 0; pageIndex < MAX_STORY_PAGES; pageIndex += 1) {
       const page = yield* send("taskDetail.stories", WireStoriesResponse, {
         method: "GET",
         path: `/tasks/${encodedGid}/stories`,
-        query: { limit: 100, opt_fields: STORY_OPT_FIELDS, offset },
+        query: { limit: STORIES_PAGE_LIMIT, opt_fields: STORY_OPT_FIELDS, offset },
         token,
       });
       for (const story of page.data) {
@@ -1156,10 +1163,14 @@ const make = Effect.gen(function* () {
           (story.text?.trim() || story.html_text?.trim())
         ) {
           comments.push(mapWireStory(story));
+          if (comments.length >= MAX_COMMENTS) return comments;
         }
       }
-      offset = page.next_page?.offset?.trim();
-    } while (offset);
+      const nextOffset = page.next_page?.offset?.trim();
+      if (!nextOffset || seenOffsets.has(nextOffset)) break;
+      seenOffsets.add(nextOffset);
+      offset = nextOffset;
+    }
     return comments;
   });
 
