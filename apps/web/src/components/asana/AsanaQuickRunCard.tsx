@@ -25,6 +25,8 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   BookmarkCheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   CornerDownRightIcon,
   PlayIcon,
   SquarePenIcon,
@@ -52,6 +54,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Separator } from "../ui/separator";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { AsanaThreadLink } from "./AsanaThreadLink";
 import type { AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
 
 type LaunchTargetMode = "continue" | "new";
@@ -78,7 +81,7 @@ interface AsanaQuickRunCardProps {
     readonly envMode: AsanaQuickRunEnvMode;
     readonly modelSelection: ModelSelection | null;
     readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread: AsanaMatchableThread | null;
+    readonly continueThread?: AsanaMatchableThread | null | undefined;
   }) => Promise<boolean>;
   readonly onOpenInDraft: (input: {
     readonly project: EnvironmentProject | null;
@@ -86,7 +89,7 @@ interface AsanaQuickRunCardProps {
     readonly envMode: AsanaQuickRunEnvMode;
     readonly modelSelection?: ModelSelection | null | undefined;
     readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread: AsanaMatchableThread | null;
+    readonly continueThread?: AsanaMatchableThread | null | undefined;
   }) => Promise<void>;
 }
 
@@ -121,6 +124,7 @@ export function AsanaQuickRunCard({
   const [modelSelectionOverride, setModelSelectionOverride] = useState<ModelSelection | null>(null);
   const [runtimeModeOverride, setRuntimeModeOverride] = useState<RuntimeMode | null>(null);
   const [options, setOptions] = useState<AsanaQuickRunOptions>(DEFAULT_ASANA_QUICK_RUN_OPTIONS);
+  const [collapsed, setCollapsed] = useState(false);
   const [showExtraInstructions, setShowExtraInstructions] = useState(false);
 
   const continuingExisting =
@@ -264,69 +268,91 @@ export function AsanaQuickRunCard({
   const extraInputId = `asana-extra-${compact ? "compact" : "detail"}-${task.gid}`;
   const canLaunch = continuingExisting || effectiveProject !== null;
 
-  return (
-    <div
-      className={
-        compact
-          ? "flex flex-col gap-3"
-          : "flex flex-col gap-3.5 rounded-lg border border-border/80 bg-card/40 p-4"
-      }
+  const runButton = (
+    <Button
+      size={compact || collapsed ? "sm-multiline" : "multiline"}
+      disabled={!canLaunch || launching}
+      onClick={() => {
+        if (!canLaunch) return;
+        void onQuickRun({
+          project: effectiveProject,
+          options,
+          envMode,
+          modelSelection: continuingExisting ? null : effectiveSelection,
+          runtimeMode: continuingExisting ? undefined : compatibleRuntimeMode,
+          continueThread: targetModeOverride === "new" ? null : matchedThread?.thread,
+        });
+      }}
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-medium text-muted-foreground">
-          {continuingExisting ? <T>Continue thread</T> : <T>Quick-run</T>}
-        </h3>
-        {!continuingExisting && matched && effectiveProject?.id === matched.project.id ? (
-          <Badge variant="secondary" size="sm">
-            {matched.source === "mapped" ? <T>Mapped</T> : <T>Auto-matched</T>}
-          </Badge>
-        ) : null}
-      </div>
+      {continuingRunning && !hasFollowUpActions ? (
+        <ArrowUpRightIcon className="size-3.5" />
+      ) : continuingExisting ? (
+        <CornerDownRightIcon className="size-3.5" />
+      ) : (
+        <PlayIcon className="size-3.5" />
+      )}
+      <span>{launching ? gt`Starting…` : runLabel}</span>
+    </Button>
+  );
+  const heading = continuingExisting ? <T>Continue thread</T> : <T>Quick-run</T>;
+  const model = activeEntry?.models.find(
+    (candidate) => candidate.slug === effectiveSelection?.model,
+  );
+  const summary = continuingExisting
+    ? matchedThreadProject?.title
+    : [
+        effectiveProject?.title,
+        model?.shortName ?? model?.name ?? effectiveSelection?.model,
+        envMode === "worktree" ? gt`Worktree` : gt`Local`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+  const header = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      {compact ? (
+        <h3 className="text-xs font-medium text-muted-foreground">{heading}</h3>
+      ) : (
+        <button
+          type="button"
+          className="flex min-w-32 flex-1 cursor-pointer items-center gap-2 rounded-sm text-left text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed(!collapsed)}
+        >
+          {collapsed ? (
+            <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+          ) : (
+            <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+          )}
+          <span className="shrink-0">{heading}</span>
+          {collapsed && summary ? (
+            <span className="truncate border-l pl-3 font-normal">{summary}</span>
+          ) : null}
+        </button>
+      )}
+      {collapsed ? (
+        runButton
+      ) : !continuingExisting && matched && effectiveProject?.id === matched.project.id ? (
+        <Badge variant="secondary" size="sm">
+          {matched.source === "mapped" ? <T>Mapped</T> : <T>Auto-matched</T>}
+        </Badge>
+      ) : null}
+    </div>
+  );
+  const cardClass = compact
+    ? "flex flex-col gap-3"
+    : "flex flex-col gap-3.5 rounded-lg border border-border/80 bg-card/40 p-4";
+  if (collapsed) return <div className={cardClass}>{header}</div>;
+
+  return (
+    <div className={cardClass}>
+      {header}
 
       {matchedThread !== null ? (
-        <div className="flex flex-col gap-2.5 rounded-md border border-border/70 bg-muted/30 p-3">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge
-                  variant={
-                    matchedThread.thread.running
-                      ? "info"
-                      : matchedThread.thread.settled
-                        ? "outline"
-                        : "secondary"
-                  }
-                  size="sm"
-                >
-                  {matchedThread.thread.running ? (
-                    <T>Running</T>
-                  ) : matchedThread.thread.settled ? (
-                    <T>Settled</T>
-                  ) : (
-                    <T>Active</T>
-                  )}
-                </Badge>
-                {matchedThreadProject ? (
-                  <span className="truncate text-xs text-muted-foreground">
-                    {matchedThreadProject.title}
-                  </span>
-                ) : null}
-              </div>
-              <p className="mt-1 truncate text-xs font-medium text-foreground">
-                {matchedThread.thread.title}
-              </p>
-            </div>
-            {onOpenThread ? (
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                onClick={() => void onOpenThread(matchedThread.thread.id)}
-              >
-                <T>Open</T>
-                <ArrowUpRightIcon className="size-3" />
-              </Button>
-            ) : null}
-          </div>
+        <div className="flex flex-col gap-2.5">
+          {compact && onOpenThread ? (
+            <AsanaThreadLink thread={matchedThread.thread} onOpenThread={onOpenThread} />
+          ) : null}
           <ToggleGroup
             value={[continuingExisting ? "continue" : "new"]}
             onValueChange={(next) => {
@@ -382,13 +408,15 @@ export function AsanaQuickRunCard({
               </Select>
             )}
             {canSaveMapping ? (
-              <div>
+              <div className="min-w-0 text-xs">
                 <InlineButton
+                  className="max-w-full"
+                  tone="muted"
                   disabled={savingMapping}
                   onClick={() => void onSaveMapping(primaryAsanaProject.gid, effectiveProject.id)}
                 >
-                  <BookmarkCheckIcon aria-hidden className="size-3" />
-                  <span className="truncate">
+                  <BookmarkCheckIcon aria-hidden className="size-3 shrink-0" />
+                  <span className="min-w-0 truncate">
                     <T>
                       Remember for <Var>{primaryAsanaProject.name}</Var>
                     </T>
@@ -532,7 +560,10 @@ export function AsanaQuickRunCard({
                 value={options.extraInstructions ?? ""}
                 placeholder={gt`Optional extra guidance for this run...`}
                 onChange={(event) =>
-                  setOptions((current) => ({ ...current, extraInstructions: event.target.value }))
+                  setOptions((current) => ({
+                    ...current,
+                    extraInstructions: event.target.value,
+                  }))
                 }
               />
             </div>
@@ -547,30 +578,7 @@ export function AsanaQuickRunCard({
       </div>
 
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
-        <Button
-          size={compact ? "sm" : "default"}
-          disabled={!canLaunch || launching}
-          onClick={() => {
-            if (!canLaunch) return;
-            void onQuickRun({
-              project: effectiveProject,
-              options,
-              envMode,
-              modelSelection: continuingExisting ? null : effectiveSelection,
-              runtimeMode: continuingExisting ? undefined : compatibleRuntimeMode,
-              continueThread: continuingExisting && matchedThread ? matchedThread.thread : null,
-            });
-          }}
-        >
-          {continuingRunning && !hasFollowUpActions ? (
-            <ArrowUpRightIcon className="size-3.5" />
-          ) : continuingExisting ? (
-            <CornerDownRightIcon className="size-3.5" />
-          ) : (
-            <PlayIcon className="size-3.5" />
-          )}
-          <span>{launching ? gt`Starting…` : runLabel}</span>
-        </Button>
+        {runButton}
 
         <Button
           size={compact ? "sm" : "default"}
@@ -584,7 +592,7 @@ export function AsanaQuickRunCard({
               envMode,
               modelSelection: continuingExisting ? null : effectiveSelection,
               runtimeMode: continuingExisting ? undefined : compatibleRuntimeMode,
-              continueThread: continuingExisting && matchedThread ? matchedThread.thread : null,
+              continueThread: targetModeOverride === "new" ? null : matchedThread?.thread,
             });
           }}
         >

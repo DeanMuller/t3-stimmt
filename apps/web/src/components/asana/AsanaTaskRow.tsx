@@ -22,9 +22,7 @@ import { T, useGT, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   CalendarIcon,
-  CheckCircle2Icon,
   ChevronDownIcon,
-  CircleIcon,
   CornerDownRightIcon,
   FolderGit2Icon,
   ListChecksIcon,
@@ -51,6 +49,7 @@ interface AsanaTaskRowProps {
   readonly task: AsanaTaskSummary;
   readonly todayIso: string;
   readonly selected: boolean;
+  readonly groupedByProject: boolean;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
   readonly matchedThread: AsanaThreadMatch | null;
@@ -89,6 +88,7 @@ export function AsanaTaskRow({
   task,
   todayIso,
   selected,
+  groupedByProject,
   projects,
   projectMappings,
   matchedThread,
@@ -149,7 +149,7 @@ export function AsanaTaskRow({
   return (
     <div
       className={cn(
-        "group flex items-center gap-2 rounded-md pr-2 transition-colors",
+        "group @container/task flex items-center gap-2 rounded-md pr-2 transition-colors",
         selected ? "bg-accent" : "hover:bg-accent/50",
       )}
     >
@@ -159,61 +159,57 @@ export function AsanaTaskRow({
         onClick={() => onSelect(task.gid)}
         className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <span className="mt-0.5 shrink-0">
-          {task.completed ? (
-            <CheckCircle2Icon aria-hidden className="size-4 text-success" />
-          ) : (
-            <CircleIcon aria-hidden className="size-4 text-muted-foreground/60" />
-          )}
-        </span>
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span
-              className={cn(
-                "min-w-0 truncate text-sm text-foreground",
-                task.completed && "line-through opacity-70",
-              )}
-            >
+            <span className="min-w-0 truncate text-sm text-foreground @max-md/task:line-clamp-2 @max-md/task:whitespace-normal @max-md/task:wrap-anywhere">
               {displayTitle}
             </span>
             {displayKey ? (
-              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground @max-md/task:hidden">
                 {displayKey}
               </span>
             ) : null}
             {matchedThread !== null ? (
-              <Badge
-                variant={
-                  matchedThread.thread.running
-                    ? "info"
-                    : matchedThread.thread.settled
-                      ? "outline"
-                      : "secondary"
-                }
-                size="sm"
-              >
-                <MessageSquareIcon aria-hidden className="size-3" />
-                {matchedThread.thread.running ? (
-                  <T>Running</T>
-                ) : matchedThread.thread.settled ? (
-                  <T>Settled thread</T>
-                ) : (
-                  <T>Active thread</T>
-                )}
-              </Badge>
+              <span className="contents @max-md/task:hidden">
+                <Badge
+                  variant={
+                    matchedThread.thread.running
+                      ? "info"
+                      : matchedThread.thread.settled
+                        ? "outline"
+                        : "secondary"
+                  }
+                  size="sm"
+                >
+                  <MessageSquareIcon aria-hidden className="size-3" />
+                  {matchedThread.thread.running ? (
+                    <T>Running</T>
+                  ) : matchedThread.thread.settled ? (
+                    <T>Settled thread</T>
+                  ) : (
+                    <T>Active thread</T>
+                  )}
+                </Badge>
+              </span>
             ) : null}
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-2 overflow-hidden text-2xs text-muted-foreground">
-            {primaryProject ? (
-              <span className="min-w-0 truncate">
-                {primaryProject.name}
-                {primarySection ? ` · ${primarySection}` : ""}
+            {displayKey ? (
+              <span className="hidden shrink-0 font-mono tabular-nums @max-md/task:inline">
+                {displayKey}
+              </span>
+            ) : null}
+            {primaryProject && (!groupedByProject || primarySection) ? (
+              <span className="min-w-0 truncate @max-md/task:hidden">
+                {groupedByProject
+                  ? primarySection
+                  : [primaryProject.name, primarySection].filter(Boolean).join(" · ")}
               </span>
             ) : null}
             {resolvedProject ? (
-              <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground/80">
+              <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground/80 @max-xs/task:hidden">
                 <FolderGit2Icon aria-hidden className="size-3" />
-                <span className="max-w-36 truncate">{resolvedProject.title}</span>
+                <span className="min-w-0 max-w-36 truncate">{resolvedProject.title}</span>
               </span>
             ) : null}
             {task.numSubtasks > 0 ? (
@@ -261,7 +257,9 @@ export function AsanaTaskRow({
           ) : matchedThread ? (
             <>
               <CornerDownRightIcon className="size-3" />
-              <T>Continue</T>
+              <span className="@max-md/task:sr-only">
+                <T>Continue</T>
+              </span>
             </>
           ) : (
             <>

@@ -3,6 +3,7 @@ import {
   asanaTaskDisplayKey,
   asanaTaskDisplayTitle,
   findMatchingAsanaThread,
+  matchAsanaTaskProject,
   type AsanaMatchableThread,
   type AsanaQuickRunOptions,
   type AsanaThreadMatch,
@@ -12,6 +13,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isListedThreadLineage,
   type AsanaTaskSummary,
+  type AsanaUser,
   type EnvironmentId,
   type ModelSelection,
   type ProjectId,
@@ -22,16 +24,14 @@ import {
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { T, useGT, Var } from "gt-react";
 import {
-  CalendarIcon,
   CheckCircle2Icon,
   CircleIcon,
   ExternalLinkIcon,
-  FolderIcon,
   MessageSquareIcon,
   SendIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { asanaEnvironment } from "../../state/asana";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -40,11 +40,15 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { RelativeTime } from "../RelativeTime";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { InputGroup, InputGroupAddon } from "../ui/input-group";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Separator } from "../ui/separator";
 import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { AsanaAvatar, AsanaTaskFields } from "./AsanaTaskFields";
+import { AsanaRichText } from "./AsanaRichText";
+import { AsanaThreadLink } from "./AsanaThreadLink";
 import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
 import {
   ASANA_OLDER_SETTLED_SEARCH_CUTOFF,
@@ -55,6 +59,7 @@ import {
 interface AsanaTaskDetailPanelProps {
   readonly environmentId: EnvironmentId;
   readonly task: AsanaTaskSummary;
+  readonly viewer: AsanaUser | null;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
   readonly matchedThread: AsanaThreadMatch | null;
@@ -75,7 +80,7 @@ interface AsanaTaskDetailPanelProps {
     readonly envMode: AsanaQuickRunEnvMode;
     readonly modelSelection: ModelSelection | null;
     readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread: AsanaMatchableThread | null;
+    readonly continueThread?: AsanaMatchableThread | null | undefined;
   }) => Promise<boolean>;
   readonly onOpenInDraft: (input: {
     readonly task: AsanaTaskSummary;
@@ -84,13 +89,14 @@ interface AsanaTaskDetailPanelProps {
     readonly envMode: AsanaQuickRunEnvMode;
     readonly modelSelection?: ModelSelection | null | undefined;
     readonly runtimeMode?: RuntimeMode | undefined;
-    readonly continueThread: AsanaMatchableThread | null;
+    readonly continueThread?: AsanaMatchableThread | null | undefined;
   }) => Promise<void>;
 }
 
 export function AsanaTaskDetailPanel({
   environmentId,
   task,
+  viewer,
   projects,
   projectMappings,
   matchedThread,
@@ -106,6 +112,7 @@ export function AsanaTaskDetailPanel({
   onOpenInDraft,
 }: AsanaTaskDetailPanelProps) {
   const gt = useGT();
+  const commentsRef = useRef<HTMLElement>(null);
   const detailQuery = useEnvironmentQuery(
     asanaEnvironment.taskDetail({
       environmentId,
@@ -137,6 +144,8 @@ export function AsanaTaskDetailPanel({
       ? null
       : findMatchingAsanaThread({
           task: activeTask,
+          preferredProjectId: matchAsanaTaskProject(activeTask, projects, projectMappings)?.project
+            .id,
           threads: (olderSettledQuery.data?.threads ?? [])
             .filter((thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage))
             .map(toAsanaMatchableThreadFromWire),
@@ -173,19 +182,31 @@ export function AsanaTaskDetailPanel({
   };
 
   return (
-    <aside className="flex h-full min-h-0 w-full shrink-0 flex-col border-l border-border bg-background lg:w-[30rem] xl:w-[34rem]">
+    <aside className="flex h-full min-h-0 w-full shrink-0 flex-col border-border bg-background lg:w-[30rem] lg:border-l xl:w-[34rem]">
       <div className="flex flex-col gap-2 border-b border-border px-4 py-3">
-        <div className="flex items-start justify-between gap-2">
-          <h2 className="min-w-0 flex-1 text-sm font-semibold leading-snug text-foreground">
-            <span>{displayTitle}</span>
+        <div className="flex items-start justify-between gap-2 max-lg:flex-col-reverse max-lg:items-stretch">
+          <h2 className="min-w-0 flex-1 pt-0.5 text-base font-semibold leading-snug wrap-anywhere text-foreground">
+            <span>{displayTitle}</span>{" "}
             {displayKey ? (
-              <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">
+              <span className="ml-0.5 font-mono text-xs font-normal text-muted-foreground">
                 {displayKey}
               </span>
             ) : null}
           </h2>
 
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="flex shrink-0 items-center justify-end gap-0.5 wco:pr-(--workspace-native-controls-inset)">
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              aria-label={gt`Jump to comments`}
+              onClick={() => {
+                commentsRef.current?.scrollIntoView({ block: "start" });
+                commentsRef.current?.focus({ preventScroll: true });
+              }}
+            >
+              <MessageSquareIcon className="size-3.5" />
+              {detail ? <span className="tabular-nums">{detail.comments.length}</span> : null}
+            </Button>
             <Button
               size="icon-sm"
               variant="ghost"
@@ -216,78 +237,39 @@ export function AsanaTaskDetailPanel({
           </div>
         </div>
 
-        {activeTask.completed ||
-        activeTask.dueOn ||
-        activeTask.memberships.length > 0 ||
-        activeTask.tags.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
-            {activeTask.completed ? (
-              <Badge variant="success" size="sm">
-                <T>Completed</T>
-              </Badge>
-            ) : null}
-            {activeTask.memberships.map((membership) => (
-              <span key={membership.project.gid} className="inline-flex min-w-0 items-center gap-1">
-                <FolderIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70" />
-                <span className="truncate">
-                  {membership.section
-                    ? `${membership.project.name} · ${membership.section.name}`
-                    : membership.project.name}
-                </span>
-              </span>
-            ))}
-            {activeTask.dueOn ? (
-              <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
-                <CalendarIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-                {activeTask.dueOn}
-              </span>
-            ) : null}
-            {activeTask.tags.map((tag) => (
-              <Badge key={tag.gid} variant="secondary" size="sm">
-                {tag.name}
-              </Badge>
-            ))}
-          </div>
+        {effectiveMatchedThread ? (
+          <AsanaThreadLink thread={effectiveMatchedThread.thread} onOpenThread={onOpenThread} />
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        <div className="flex flex-col gap-4">
-          <AsanaQuickRunCard
-            key={activeTask.gid}
-            environmentId={environmentId}
-            task={activeTask}
-            projects={projects}
-            projectMappings={projectMappings}
-            matchedThread={effectiveMatchedThread}
-            providers={providers}
-            settings={settings}
-            resolveDefaultModelSelection={resolveDefaultModelSelection}
-            launching={launching}
-            savingMapping={savingMapping}
-            onSaveMapping={onSaveMapping}
-            onOpenThread={onOpenThread}
-            onQuickRun={(runInput) => onQuickRun({ task: activeTask, ...runInput })}
-            onOpenInDraft={(draftInput) => onOpenInDraft({ task: activeTask, ...draftInput })}
-          />
-
-          <Separator />
-
-          <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              <T>Description</T>
-            </h3>
-            {activeTask.notes.trim().length > 0 ? (
-              <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">
-                {activeTask.notes.trim()}
-              </p>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                <T>No description on this Asana task.</T>
-              </p>
-            )}
-          </section>
-
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+        <div className="flex flex-col gap-5">
+          {activeTask.completed ? (
+            <div>
+              <Badge variant="success">
+                <T>Completed</T>
+              </Badge>
+            </div>
+          ) : (
+            <AsanaQuickRunCard
+              key={activeTask.gid}
+              environmentId={environmentId}
+              task={activeTask}
+              projects={projects}
+              projectMappings={projectMappings}
+              matchedThread={effectiveMatchedThread}
+              providers={providers}
+              settings={settings}
+              resolveDefaultModelSelection={resolveDefaultModelSelection}
+              launching={launching}
+              savingMapping={savingMapping}
+              onSaveMapping={onSaveMapping}
+              onOpenThread={onOpenThread}
+              onQuickRun={(runInput) => onQuickRun({ task: activeTask, ...runInput })}
+              onOpenInDraft={(draftInput) => onOpenInDraft({ task: activeTask, ...draftInput })}
+            />
+          )}
+          {detail ? <AsanaTaskFields detail={detail} /> : null}
           {detailQuery.isPending && detail === null ? (
             <div className="flex flex-col gap-2">
               <Skeleton className="h-4 w-28" />
@@ -304,11 +286,24 @@ export function AsanaTaskDetailPanel({
             </div>
           ) : null}
 
+          <section className="flex flex-col gap-1.5">
+            <h3 className="text-sm font-semibold">
+              <T>Description</T>
+            </h3>
+            {activeTask.notes.trim() || detail?.htmlNotes ? (
+              <AsanaRichText html={detail?.htmlNotes} text={activeTask.notes} />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                <T>No description on this Asana task.</T>
+              </p>
+            )}
+          </section>
+
           {detail && detail.subtasks.length > 0 ? (
             <>
               <Separator />
               <section className="flex flex-col gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <h3 className="text-sm font-semibold">
                   <T>
                     Subtasks (<Var>{detail.subtasks.length}</Var>)
                   </T>
@@ -345,63 +340,79 @@ export function AsanaTaskDetailPanel({
 
           <Separator />
 
-          <section className="flex flex-col gap-2.5">
-            <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              <MessageSquareIcon aria-hidden className="size-3.5" />
-              <T>
-                Comments (<Var>{detail?.comments.length ?? 0}</Var>)
-              </T>
+          <section
+            ref={commentsRef}
+            tabIndex={-1}
+            className="flex scroll-mt-4 flex-col gap-4 outline-none"
+          >
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+              <T>Comments</T>
+              {detail ? (
+                <Badge variant="secondary" size="sm">
+                  {detail.comments.length}
+                </Badge>
+              ) : null}
             </h3>
-
-            {detail && detail.comments.length > 0 ? (
-              <div className="flex flex-col gap-2">
-                {detail.comments.map((comment) => (
-                  <div
-                    key={comment.gid}
-                    className="flex flex-col gap-1 rounded-md border border-border/70 bg-muted/20 px-3 py-2"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground">{comment.authorName}</span>
-                      {comment.createdAt ? <RelativeTime timestamp={comment.createdAt} /> : null}
-                    </div>
-                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/90">
-                      {comment.text}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            ) : detail !== null ? (
-              <p className="text-xs text-muted-foreground">
+            {detail?.comments.map((comment) => (
+              <article key={comment.gid} className="flex items-start gap-2.5">
+                <AsanaAvatar name={comment.authorName} photoUrl={comment.authorPhotoUrl} />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <header className="flex min-h-6 flex-wrap items-baseline gap-x-1.5 text-sm">
+                    <span className="font-semibold wrap-anywhere">{comment.authorName}</span>
+                    {comment.createdAt ? (
+                      <span className="text-xs text-muted-foreground">
+                        · <RelativeTime timestamp={comment.createdAt} />
+                      </span>
+                    ) : null}
+                  </header>
+                  <AsanaRichText html={comment.htmlText} text={comment.text} />
+                </div>
+              </article>
+            ))}
+            {detail?.comments.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
                 <T>No comments yet.</T>
               </p>
             ) : null}
-
-            <div className="flex flex-col gap-2 pt-1">
-              <Textarea
-                size="sm"
-                rows={2}
-                value={commentDraft}
-                disabled={postingComment}
-                placeholder={gt`Write a comment to post directly to Asana...`}
-                onChange={(event) => setCommentDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                    event.preventDefault();
-                    void submitComment();
-                  }
-                }}
-              />
-              <div className="flex justify-end">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={postingComment || commentDraft.trim().length === 0}
-                  onClick={() => void submitComment()}
-                >
-                  <SendIcon className="size-3" />
-                  {postingComment ? <T>Posting…</T> : <T>Post to Asana</T>}
-                </Button>
-              </div>
+            <div className="flex items-start gap-2.5 pt-1">
+              {viewer ? (
+                <span className="mt-1.5 flex">
+                  <AsanaAvatar name={viewer.name} photoUrl={viewer.photoUrl} />
+                </span>
+              ) : null}
+              <InputGroup className="min-w-0 flex-1">
+                <Textarea
+                  unstyled
+                  className="min-w-0"
+                  rows={1}
+                  value={commentDraft}
+                  disabled={postingComment}
+                  aria-label={gt`Add a comment`}
+                  placeholder={gt`Add a comment…`}
+                  onChange={(event) => setCommentDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (
+                      (event.metaKey || event.ctrlKey) &&
+                      event.key === "Enter" &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      event.preventDefault();
+                      void submitComment();
+                    }
+                  }}
+                />
+                <InputGroupAddon align="inline-end" inset="pill">
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    aria-label={postingComment ? gt`Posting…` : gt`Post to Asana`}
+                    disabled={postingComment || commentDraft.trim().length === 0}
+                    onClick={() => void submitComment()}
+                  >
+                    <SendIcon className="size-4" />
+                  </Button>
+                </InputGroupAddon>
+              </InputGroup>
             </div>
           </section>
         </div>

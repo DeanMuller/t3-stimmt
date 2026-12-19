@@ -27,6 +27,7 @@ import { Fragment, useEffect, useEffectEvent, useState } from "react";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useNowMinute } from "~/hooks/useNowMinute";
+import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { asanaEnvironment } from "~/state/asana";
 import { useProjects, useQuietThreadShells } from "~/state/entities";
@@ -51,7 +52,6 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import {
   Menu,
-  MenuCheckboxItem,
   MenuGroupLabel,
   MenuPopup,
   MenuRadioGroup,
@@ -184,7 +184,6 @@ export function AsanaPage() {
     null;
 
   const [workspaceOverride, setWorkspaceOverride] = useState<string | null>(null);
-  const [includeCompleted, setIncludeCompleted] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [asanaProjectFilter, setAsanaProjectFilter] = useState<string>(ALL_PROJECTS_FILTER);
   const [groupBy, setGroupBy] = useState<GroupByMode>("project");
@@ -201,10 +200,7 @@ export function AsanaPage() {
       ? null
       : asanaEnvironment.myTasks({
           environmentId,
-          input: {
-            ...(workspaceOverride ? { workspaceGid: workspaceOverride } : {}),
-            includeCompleted,
-          },
+          input: workspaceOverride ? { workspaceGid: workspaceOverride } : {},
         }),
   );
 
@@ -220,7 +216,7 @@ export function AsanaPage() {
     () => {
       refreshLive();
     },
-    { key: `${environmentId ?? "none"}:${workspaceOverride ?? ""}:${String(includeCompleted)}` },
+    { key: `${environmentId ?? "none"}:${workspaceOverride ?? ""}` },
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls live Asana tasks every 60s while the window is visible
@@ -236,7 +232,7 @@ export function AsanaPage() {
 
   const data = tasksQuery.data;
   const connection = data?.connection ?? null;
-  const allTasks = data?.tasks ?? [];
+  const allTasks = data?.tasks.filter((task) => !task.completed) ?? [];
   const environmentProjects = allProjects.filter(
     (project) => project.environmentId === environmentId && project.isScratch !== true,
   );
@@ -363,8 +359,7 @@ export function AsanaPage() {
   };
 
   const isConnected = connection !== null && connection.connected && connection.user !== null;
-  const activeFilterCount =
-    (asanaProjectFilter !== ALL_PROJECTS_FILTER ? 1 : 0) + (includeCompleted ? 1 : 0);
+  const activeFilterCount = asanaProjectFilter !== ALL_PROJECTS_FILTER ? 1 : 0;
 
   return (
     <SidebarInset
@@ -372,7 +367,12 @@ export function AsanaPage() {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="relative flex min-h-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background",
+            selectedTask !== null && "max-lg:hidden",
+          )}
+        >
           <WorkspacePageHeader
             electron={isElectron}
             reserveNativeControls={selectedTask === null}
@@ -642,16 +642,8 @@ export function AsanaPage() {
                           </>
                         ) : null}
 
-                        <MenuCheckboxItem
-                          checked={includeCompleted}
-                          onCheckedChange={(checked) => setIncludeCompleted(checked === true)}
-                        >
-                          <T>Recently completed</T>
-                        </MenuCheckboxItem>
-
                         {asanaProjectOptions.length > 0 ? (
                           <>
-                            <MenuSeparator />
                             <MenuRadioGroup
                               value={asanaProjectFilter}
                               onValueChange={(value) =>
@@ -765,6 +757,7 @@ export function AsanaPage() {
                                   task={task}
                                   todayIso={todayIso}
                                   selected={selectedTask?.gid === task.gid}
+                                  groupedByProject={groupBy === "project"}
                                   projects={environmentProjects}
                                   projectMappings={projectMappings}
                                   matchedThread={matchedThreadForTask(task)}
@@ -801,6 +794,7 @@ export function AsanaPage() {
             key={selectedTask.gid}
             environmentId={environmentId}
             task={selectedTask}
+            viewer={connection?.user ?? null}
             projects={environmentProjects}
             projectMappings={projectMappings}
             matchedThread={matchedThreadForTask(selectedTask)}

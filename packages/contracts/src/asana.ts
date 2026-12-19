@@ -11,12 +11,14 @@ export const AsanaUser = Schema.Struct({
   gid: Schema.String,
   name: Schema.String,
   email: Schema.NullOr(Schema.String),
+  photoUrl: Schema.optional(Schema.String),
 });
 export type AsanaUser = typeof AsanaUser.Type;
 
 export const AsanaProjectRef = Schema.Struct({
   gid: Schema.String,
   name: Schema.String,
+  color: Schema.optional(Schema.String),
 });
 export type AsanaProjectRef = typeof AsanaProjectRef.Type;
 
@@ -60,8 +62,10 @@ export type AsanaTaskSummary = typeof AsanaTaskSummary.Type;
 export const AsanaComment = Schema.Struct({
   gid: Schema.String,
   text: Schema.String,
+  htmlText: Schema.optional(Schema.String),
   createdAt: Schema.String,
   authorName: Schema.String,
+  authorPhotoUrl: Schema.optional(Schema.String),
   resourceSubtype: Schema.String,
 });
 export type AsanaComment = typeof AsanaComment.Type;
@@ -75,8 +79,29 @@ export const AsanaSubtask = Schema.Struct({
 });
 export type AsanaSubtask = typeof AsanaSubtask.Type;
 
+const AsanaCustomField = Schema.Struct({
+  gid: Schema.String,
+  name: Schema.String,
+  isId: Schema.Boolean,
+  displayValue: Schema.NullOr(Schema.String),
+  selections: Schema.Array(AsanaTag),
+});
+
 export const AsanaTaskDetail = Schema.Struct({
   task: AsanaTaskSummary,
+  htmlNotes: Schema.optional(Schema.String),
+  assignee: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        name: Schema.String,
+        photoUrl: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
+  dependencies: Schema.optional(
+    Schema.Array(Schema.Struct({ gid: Schema.String, name: Schema.optional(Schema.String) })),
+  ),
+  customFields: Schema.optional(Schema.Array(AsanaCustomField)),
   comments: Schema.Array(AsanaComment),
   subtasks: Schema.Array(AsanaSubtask),
 });

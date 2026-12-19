@@ -73,6 +73,10 @@ describe("AsanaService", () => {
           };
         }
         if (method === "GET" && url.pathname === "/api/1.0/tasks") {
+          expect(url.searchParams.get("opt_fields")).toContain("custom_fields.id_prefix");
+          expect(url.searchParams.get("opt_fields")).toContain("custom_fields.name");
+          expect(url.searchParams.get("opt_fields")).not.toContain("html_notes");
+          expect(url.searchParams.get("completed_since")).toBe("now");
           const offset = url.searchParams.get("offset");
           if (!offset) {
             return {
@@ -111,8 +115,12 @@ describe("AsanaService", () => {
               data: [
                 {
                   gid: "task-2",
-                  name: "TS-2077: Security check",
+                  name: "Security check",
                   custom_id: null,
+                  custom_fields: [
+                    { gid: "ref", name: "Reference", display_value: "GW-100" },
+                    { gid: "id", name: "TS", id_prefix: null, display_value: "TS-2077" },
+                  ],
                   completed: false,
                   due_on: null,
                   due_at: null,
@@ -131,6 +139,7 @@ describe("AsanaService", () => {
           };
         }
         if (method === "GET" && url.pathname === "/api/1.0/tasks/task-1") {
+          expect(url.searchParams.get("opt_fields")).toContain("custom_fields.enum_value.color");
           return {
             status: 200,
             body: {
@@ -144,6 +153,32 @@ describe("AsanaService", () => {
                 modified_at: "2026-12-19T12:00:00.000Z",
                 permalink_url: "https://app.asana.com/0/proj-1/task-1",
                 notes: "Full notes",
+                html_notes: "<body><strong>Full notes</strong></body>",
+                assignee: { name: "Dean", photo: { image_60x60: "https://example.com/photo" } },
+                dependencies: [{ gid: "task-2" }],
+                custom_fields: [
+                  {
+                    gid: "id",
+                    name: "GW",
+                    representation_type: "custom_id",
+                    display_value: "GW-1274",
+                  },
+                  {
+                    gid: "priority",
+                    name: "Priority",
+                    enum_value: { gid: "mid", name: "Medium", color: "yellow-orange" },
+                  },
+                  {
+                    gid: "areas",
+                    name: "Areas",
+                    multi_enum_values: [
+                      { gid: "fe", name: "Frontend", color: "blue" },
+                      { gid: "be", name: "Backend" },
+                    ],
+                  },
+                  { gid: "empty", name: "Hours", display_value: null },
+                  { gid: "disabled", name: "Old field", enabled: false },
+                ],
                 assignee_section: { name: "Do today" },
                 projects: [{ gid: "proj-1", name: "Gartenwelt - In progress" }],
                 memberships: [],
@@ -153,10 +188,21 @@ describe("AsanaService", () => {
             },
           };
         }
+        if (method === "GET" && url.pathname === "/api/1.0/tasks/task-1/dependencies") {
+          return { status: 200, body: { data: [{ gid: "task-2", name: "Security check" }] } };
+        }
         if (method === "GET" && url.pathname === "/api/1.0/tasks/task-1/stories") {
+          expect(url.searchParams.get("opt_fields")).toContain("html_text");
+          if (url.searchParams.get("offset") === "next") {
+            return {
+              status: 200,
+              body: { data: [{ gid: "reply", type: "comment", text: "Thanks!" }] },
+            };
+          }
           return {
             status: 200,
             body: {
+              next_page: { offset: "next" },
               data: [
                 {
                   gid: "story-system",
@@ -169,8 +215,12 @@ describe("AsanaService", () => {
                 {
                   gid: "story-comment",
                   text: "Please check mobile layout too.",
+                  html_text: "<body>Please check <strong>mobile</strong> layout too.</body>",
                   created_at: "2026-12-19T10:00:00.000Z",
-                  created_by: { name: "Colleague" },
+                  created_by: {
+                    name: "Colleague",
+                    photo: { image_60x60: "https://example.com/author" },
+                  },
                   type: "comment",
                   resource_subtype: "comment_added",
                 },
@@ -253,10 +303,28 @@ describe("AsanaService", () => {
         expect(myTasks.tasks[0]?.gid).toBe("task-1");
         expect(myTasks.tasks[0]?.assigneeSectionName).toBe("Do today");
         expect(myTasks.tasks[1]?.assigneeSectionName).toBeNull();
+        expect(myTasks.tasks[1]?.customId).toBe("TS-2077");
 
         const detail = yield* asana.taskDetail({ taskGid: "task-1" });
         expect(detail.task.notes).toBe("Full notes");
-        expect(detail.comments).toHaveLength(1);
+        expect(detail.assignee).toEqual({ name: "Dean", photoUrl: "https://example.com/photo" });
+        expect(detail.dependencies).toEqual([{ gid: "task-2", name: "Security check" }]);
+        expect(detail.htmlNotes).toContain("<strong>Full notes</strong>");
+        expect(detail.customFields).toMatchObject([
+          { isId: true, displayValue: "GW-1274" },
+          { selections: [{ name: "Medium", color: "yellow-orange" }] },
+          {
+            selections: [
+              { name: "Frontend", color: "blue" },
+              { name: "Backend", color: null },
+            ],
+          },
+          { displayValue: null, selections: [] },
+        ]);
+        expect(detail.comments).toHaveLength(2);
+        expect(detail.comments[0]?.authorPhotoUrl).toBe("https://example.com/author");
+        expect(detail.comments[0]?.htmlText).toContain("<strong>mobile</strong>");
+        expect(detail.comments[1]?.text).toBe("Thanks!");
         expect(detail.comments[0]?.text).toBe("Please check mobile layout too.");
         expect(detail.subtasks).toHaveLength(1);
         expect(detail.subtasks[0]?.completed).toBe(true);

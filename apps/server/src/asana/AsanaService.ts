@@ -46,6 +46,10 @@ const TASK_OPT_FIELDS = [
   "gid",
   "name",
   "custom_id",
+  "custom_fields.name",
+  "custom_fields.id_prefix",
+  "custom_fields.representation_type",
+  "custom_fields.display_value",
   "completed",
   "due_on",
   "due_at",
@@ -65,7 +69,22 @@ const TASK_OPT_FIELDS = [
   "num_subtasks",
 ].join(",");
 
-const STORY_OPT_FIELDS = "gid,text,created_at,created_by.name,resource_subtype,type";
+const DETAIL_OPT_FIELDS = [
+  TASK_OPT_FIELDS,
+  "html_notes",
+  "assignee.name",
+  "assignee.photo.image_60x60",
+  "dependencies.gid",
+  "projects.color",
+  "memberships.project.color",
+  "custom_fields.enabled",
+  "custom_fields.enum_value.name",
+  "custom_fields.enum_value.color",
+  "custom_fields.multi_enum_values.name",
+  "custom_fields.multi_enum_values.color",
+].join(",");
+const STORY_OPT_FIELDS =
+  "gid,text,html_text,created_at,created_by.name,created_by.photo.image_60x60,resource_subtype,type";
 const SUBTASK_OPT_FIELDS = "gid,name,completed,due_on,assignee.name";
 
 const encoder = new TextEncoder();
@@ -106,10 +125,23 @@ const WireWorkspace = Schema.Struct({
   name: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
+const WirePhoto = Schema.optional(
+  Schema.NullOr(
+    Schema.Struct({
+      image_60x60: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  ),
+);
+
+const WirePerson = Schema.Struct({
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  photo: WirePhoto,
+});
+
 const WireUserMeResponse = Schema.Struct({
   data: Schema.Struct({
+    ...WirePerson.fields,
     gid: Schema.String,
-    name: Schema.optional(Schema.NullOr(Schema.String)),
     email: Schema.optional(Schema.NullOr(Schema.String)),
     workspaces: Schema.optional(Schema.Array(WireWorkspace)),
   }),
@@ -121,13 +153,22 @@ const WireNamedRef = Schema.Struct({
 });
 
 const WireTag = Schema.Struct({
-  gid: Schema.String,
-  name: Schema.optional(Schema.NullOr(Schema.String)),
+  ...WireNamedRef.fields,
   color: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
+const WireCustomField = Schema.Struct({
+  ...WireNamedRef.fields,
+  enabled: Schema.optional(Schema.Boolean),
+  representation_type: Schema.optional(Schema.NullOr(Schema.String)),
+  id_prefix: Schema.optional(Schema.NullOr(Schema.String)),
+  display_value: Schema.optional(Schema.NullOr(Schema.String)),
+  enum_value: Schema.optional(Schema.NullOr(WireTag)),
+  multi_enum_values: Schema.optional(Schema.NullOr(Schema.Array(WireTag))),
+});
+
 const WireMembership = Schema.Struct({
-  project: Schema.optional(Schema.NullOr(WireNamedRef)),
+  project: Schema.optional(Schema.NullOr(WireTag)),
   section: Schema.optional(Schema.NullOr(WireNamedRef)),
 });
 
@@ -135,6 +176,7 @@ const WireTask = Schema.Struct({
   gid: Schema.String,
   name: Schema.optional(Schema.NullOr(Schema.String)),
   custom_id: Schema.optional(Schema.NullOr(Schema.String)),
+  custom_fields: Schema.optional(Schema.Array(WireCustomField)),
   completed: Schema.optional(Schema.Boolean),
   due_on: Schema.optional(Schema.NullOr(Schema.String)),
   due_at: Schema.optional(Schema.NullOr(Schema.String)),
@@ -144,7 +186,7 @@ const WireTask = Schema.Struct({
   assignee_section: Schema.optional(
     Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
   ),
-  projects: Schema.optional(Schema.Array(WireNamedRef)),
+  projects: Schema.optional(Schema.Array(WireTag)),
   memberships: Schema.optional(Schema.Array(WireMembership)),
   tags: Schema.optional(Schema.Array(WireTag)),
   num_subtasks: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -162,26 +204,27 @@ const WireTasksPageResponse = Schema.Struct({
 });
 
 const WireTaskResponse = Schema.Struct({
-  data: WireTask,
+  data: Schema.Struct({
+    ...WireTask.fields,
+    html_notes: Schema.optional(Schema.NullOr(Schema.String)),
+    assignee: Schema.optional(Schema.NullOr(WirePerson)),
+    dependencies: Schema.optional(Schema.Array(WireNamedRef)),
+  }),
 });
 
 const WireStory = Schema.Struct({
   gid: Schema.String,
   text: Schema.optional(Schema.NullOr(Schema.String)),
+  html_text: Schema.optional(Schema.NullOr(Schema.String)),
   created_at: Schema.optional(Schema.NullOr(Schema.String)),
-  created_by: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        name: Schema.optional(Schema.NullOr(Schema.String)),
-      }),
-    ),
-  ),
+  created_by: Schema.optional(Schema.NullOr(WirePerson)),
   resource_subtype: Schema.optional(Schema.NullOr(Schema.String)),
   type: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const WireStoriesResponse = Schema.Struct({
   data: Schema.Array(WireStory),
+  next_page: WireTasksPageResponse.fields.next_page,
 });
 
 const WireStoryResponse = Schema.Struct({
@@ -220,20 +263,35 @@ function fail(
   });
 }
 
-function mapWireTask(raw: typeof WireTask.Type): AsanaTaskSummary {
-  const projects = (raw.projects ?? []).map((project) => ({
+function mapProject(project: typeof WireTag.Type) {
+  return {
     gid: project.gid,
     name: project.name?.trim() || project.gid,
-  }));
+    color: project.color ?? undefined,
+  };
+}
+
+function mapChoice(item: typeof WireTag.Type) {
+  return { gid: item.gid, name: item.name?.trim() || item.gid, color: item.color ?? null };
+}
+
+function isIdField(field: typeof WireCustomField.Type) {
+  if (field.representation_type === "custom_id" || field.id_prefix) return true;
+  // Some workspaces store an ID like MI-507 in a field named MI without ID metadata.
+  const prefix = /^([a-z][a-z0-9]{1,15})-[a-z0-9]*\d+$/i.exec(
+    field.display_value?.trim() ?? "",
+  )?.[1];
+  return Boolean(prefix && prefix.toUpperCase() === field.name?.trim().toUpperCase());
+}
+
+function mapWireTask(raw: typeof WireTask.Type): AsanaTaskSummary {
+  const projects = (raw.projects ?? []).map(mapProject);
   const memberships = (raw.memberships ?? []).flatMap((membership) => {
     if (!membership.project) return [];
     const sectionName = membership.section?.name?.trim() || null;
     return [
       {
-        project: {
-          gid: membership.project.gid,
-          name: membership.project.name?.trim() || membership.project.gid,
-        },
+        project: mapProject(membership.project),
         section:
           membership.section && sectionName && sectionName !== "(no section)"
             ? { gid: membership.section.gid, name: sectionName }
@@ -241,16 +299,19 @@ function mapWireTask(raw: typeof WireTask.Type): AsanaTaskSummary {
       },
     ];
   });
-  const tags = (raw.tags ?? []).map((tag) => ({
-    gid: tag.gid,
-    name: tag.name?.trim() || tag.gid,
-    color: tag.color ?? null,
-  }));
+  const tags = (raw.tags ?? []).map(mapChoice);
+  const ids = (raw.custom_fields ?? []).flatMap((field) => {
+    const value = field.display_value?.trim();
+    return value && field.enabled !== false && isIdField(field) ? [value] : [];
+  });
+  const titleId = raw.name?.trim().split(/[\s:]/, 1)[0]?.toUpperCase();
+  const id =
+    ids.find((value) => value.toUpperCase() === titleId) ?? (ids.length === 1 ? ids[0] : null);
   const assigneeSectionName = raw.assignee_section?.name?.trim() || null;
   return {
     gid: raw.gid,
     name: raw.name?.trim() || "(Untitled task)",
-    customId: raw.custom_id?.trim() || null,
+    customId: raw.custom_id?.trim() || id || null,
     completed: raw.completed === true,
     dueOn: raw.due_on ?? null,
     dueAt: raw.due_at ?? null,
@@ -270,8 +331,10 @@ function mapWireStory(raw: typeof WireStory.Type): AsanaComment {
   return {
     gid: raw.gid,
     text: raw.text ?? "",
+    htmlText: raw.html_text?.trim() || undefined,
     createdAt: raw.created_at ?? "",
     authorName: raw.created_by?.name?.trim() || "Unknown",
+    authorPhotoUrl: raw.created_by?.photo?.image_60x60 ?? undefined,
     resourceSubtype: raw.resource_subtype ?? raw.type ?? "comment_added",
   };
 }
@@ -498,13 +561,14 @@ const make = Effect.gen(function* () {
     const response = yield* send(operation, WireUserMeResponse, {
       method: "GET",
       path: "/users/me",
-      query: { opt_fields: "gid,name,email,workspaces.gid,workspaces.name" },
+      query: { opt_fields: "gid,name,email,photo.image_60x60,workspaces.gid,workspaces.name" },
       token,
     });
     const user: AsanaUser = {
       gid: response.data.gid,
       name: response.data.name?.trim() || "Asana user",
       email: response.data.email?.trim() || null,
+      photoUrl: response.data.photo?.image_60x60 ?? undefined,
     };
     const workspaces: ReadonlyArray<AsanaWorkspace> = (response.data.workspaces ?? []).map(
       (workspace) => ({
@@ -691,21 +755,39 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const fetchComments = Effect.fn("AsanaService.fetchComments")(function* (encodedGid: string) {
+    const comments: AsanaComment[] = [];
+    let offset: string | undefined;
+    do {
+      const page = yield* send("taskDetail.stories", WireStoriesResponse, {
+        method: "GET",
+        path: `/tasks/${encodedGid}/stories`,
+        query: { limit: 100, opt_fields: STORY_OPT_FIELDS, offset },
+      });
+      for (const story of page.data) {
+        if (
+          (story.type === "comment" || story.resource_subtype === "comment_added") &&
+          (story.text?.trim() || story.html_text?.trim())
+        ) {
+          comments.push(mapWireStory(story));
+        }
+      }
+      offset = page.next_page?.offset?.trim();
+    } while (offset);
+    return comments;
+  });
+
   const taskDetail: AsanaService["Service"]["taskDetail"] = Effect.fn("AsanaService.taskDetail")(
     function* (input) {
       const encodedGid = encodeURIComponent(input.taskGid);
-      const { taskResponse, storiesResponse, subtasksResponse } = yield* Effect.all(
+      const { taskResponse, comments, subtasksResponse } = yield* Effect.all(
         {
           taskResponse: send("taskDetail.task", WireTaskResponse, {
             method: "GET",
             path: `/tasks/${encodedGid}`,
-            query: { opt_fields: TASK_OPT_FIELDS },
+            query: { opt_fields: DETAIL_OPT_FIELDS },
           }),
-          storiesResponse: send("taskDetail.stories", WireStoriesResponse, {
-            method: "GET",
-            path: `/tasks/${encodedGid}/stories`,
-            query: { limit: 100, opt_fields: STORY_OPT_FIELDS },
-          }),
+          comments: fetchComments(encodedGid),
           subtasksResponse: send("taskDetail.subtasks", WireSubtasksResponse, {
             method: "GET",
             path: `/tasks/${encodedGid}/subtasks`,
@@ -715,16 +797,49 @@ const make = Effect.gen(function* () {
         { concurrency: 3 },
       );
 
-      const comments = storiesResponse.data
-        .filter(
-          (story) =>
-            (story.type === "comment" || story.resource_subtype === "comment_added") &&
-            Boolean(story.text?.trim()),
-        )
-        .map(mapWireStory);
+      const raw = taskResponse.data;
+      const dependencies = raw.dependencies ?? [];
+      const namedDependencies = dependencies.some((ref) => !ref.name)
+        ? yield* send(
+            "taskDetail.dependencies",
+            Schema.Struct({ data: Schema.Array(WireNamedRef) }),
+            {
+              method: "GET",
+              path: `/tasks/${encodedGid}/dependencies`,
+              query: { opt_fields: "gid,name", limit: 100 },
+            },
+          ).pipe(
+            Effect.map((result) => result.data),
+            Effect.orElseSucceed(() => []),
+          )
+        : [];
 
       return {
-        task: mapWireTask(taskResponse.data),
+        task: mapWireTask(raw),
+        htmlNotes: raw.html_notes?.trim() || undefined,
+        assignee: raw.assignee
+          ? {
+              name: raw.assignee.name?.trim() || "Unknown",
+              photoUrl: raw.assignee.photo?.image_60x60 ?? undefined,
+            }
+          : null,
+        dependencies: dependencies.map((ref) => ({
+          gid: ref.gid,
+          name:
+            ref.name || namedDependencies.find((item) => item.gid === ref.gid)?.name || undefined,
+        })),
+        customFields: (raw.custom_fields ?? [])
+          .filter((field) => field.enabled !== false)
+          .map((field) => ({
+            gid: field.gid,
+            name: field.name?.trim() || field.gid,
+            displayValue: field.display_value?.trim() || null,
+            isId: isIdField(field),
+            selections: (field.enum_value
+              ? [field.enum_value]
+              : (field.multi_enum_values ?? [])
+            ).map(mapChoice),
+          })),
         comments,
         subtasks: subtasksResponse.data.map(mapWireSubtask),
       } satisfies AsanaTaskDetail;
