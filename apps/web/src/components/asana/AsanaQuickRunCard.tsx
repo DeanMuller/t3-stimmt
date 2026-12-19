@@ -1,5 +1,6 @@
 import {
   DEFAULT_ASANA_QUICK_RUN_OPTIONS,
+  hasAsanaFollowUpActions,
   matchAsanaTaskProject,
   type AsanaMatchableThread,
   type AsanaMergeTarget,
@@ -93,6 +94,8 @@ export function AsanaQuickRunCard({
 
   const continuingExisting =
     matchedThread !== null && (targetModeOverride ?? "continue") === "continue";
+  const continuingRunning = continuingExisting && matchedThread.thread.running;
+  const hasFollowUpActions = hasAsanaFollowUpActions(options);
 
   const effectiveProject =
     (selectedProjectId !== null
@@ -152,6 +155,27 @@ export function AsanaQuickRunCard({
         : options.mergeTarget === "master"
           ? gt`master`
           : null;
+    if (continuingRunning) {
+      if (!hasFollowUpActions) {
+        return gt`Open running thread`;
+      }
+      if (options.postAsanaResponse && mergeLabel) {
+        return gt`Queue, post to Asana & merge to ${{ branch: mergeLabel }}`;
+      }
+      if (options.writeAsanaResponse && mergeLabel) {
+        return gt`Queue, draft response & merge to ${{ branch: mergeLabel }}`;
+      }
+      if (options.postAsanaResponse) {
+        return gt`Queue & post response to Asana`;
+      }
+      if (options.writeAsanaResponse) {
+        return gt`Queue & draft Asana response`;
+      }
+      if (mergeLabel) {
+        return gt`Queue & merge to ${{ branch: mergeLabel }}`;
+      }
+      return gt`Queue follow-up`;
+    }
     if (continuingExisting) {
       if (options.postAsanaResponse && mergeLabel) {
         return gt`Continue, post to Asana & merge to ${{ branch: mergeLabel }}`;
@@ -190,6 +214,7 @@ export function AsanaQuickRunCard({
 
   const writeCheckboxId = `asana-write-${compact ? "compact" : "detail"}-${task.gid}`;
   const postCheckboxId = `asana-post-${compact ? "compact" : "detail"}-${task.gid}`;
+  const syncCommentsCheckboxId = `asana-sync-comments-${compact ? "compact" : "detail"}-${task.gid}`;
   const extraInputId = `asana-extra-${compact ? "compact" : "detail"}-${task.gid}`;
   const canLaunch = continuingExisting || effectiveProject !== null;
 
@@ -277,6 +302,14 @@ export function AsanaQuickRunCard({
               <T>Start new thread</T>
             </ToggleGroupItem>
           </ToggleGroup>
+          {continuingRunning ? (
+            <p className="text-2xs leading-snug text-muted-foreground">
+              <T>
+                This thread is already running. Pick follow-up actions below to queue them after the
+                current turn, or open the thread without sending a new prompt.
+              </T>
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -417,6 +450,31 @@ export function AsanaQuickRunCard({
               </p>
             </div>
           </div>
+
+          {continuingRunning ? (
+            <div className="flex items-start gap-2 border-t border-border/60 pt-2">
+              <span className="mt-0.5 flex shrink-0">
+                <Checkbox
+                  id={syncCommentsCheckboxId}
+                  checked={options.syncAsanaComments === true}
+                  onCheckedChange={(checked) =>
+                    setOptions((current) => ({ ...current, syncAsanaComments: checked === true }))
+                  }
+                />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <Label htmlFor={syncCommentsCheckboxId}>
+                  <T>Sync latest Asana comments</T>
+                </Label>
+                <p className="text-2xs leading-snug text-muted-foreground">
+                  <T>
+                    Include recent Asana comments in the queued follow-up without repeating the full
+                    spec.
+                  </T>
+                </p>
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
@@ -485,7 +543,9 @@ export function AsanaQuickRunCard({
             });
           }}
         >
-          {continuingExisting ? (
+          {continuingRunning && !hasFollowUpActions ? (
+            <ArrowUpRightIcon className="size-3.5" />
+          ) : continuingExisting ? (
             <CornerDownRightIcon className="size-3.5" />
           ) : (
             <PlayIcon className="size-3.5" />

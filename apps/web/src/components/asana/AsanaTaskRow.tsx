@@ -11,6 +11,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { AsanaTaskSummary, ModelSelection, ProjectId, ThreadId } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
+  ArrowUpRightIcon,
   CalendarIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
@@ -101,6 +102,10 @@ export function AsanaTaskRow({
 
   const handleInstantRun = () => {
     if (matchedThread !== null) {
+      if (matchedThread.thread.running) {
+        void onOpenThread(matchedThread.thread.id);
+        return;
+      }
       void onQuickRun({
         task,
         project: resolvedProject,
@@ -217,13 +222,20 @@ export function AsanaTaskRow({
           variant="outline"
           disabled={launching || (matchedThread === null && projects.length === 0)}
           aria-label={
-            matchedThread
-              ? gt`Continue thread ${{ title: matchedThread.thread.title }}`
-              : gt`Quick run ${{ title: task.name }}`
+            matchedThread?.thread.running
+              ? gt`Open running thread ${{ title: matchedThread.thread.title }}`
+              : matchedThread
+                ? gt`Continue thread ${{ title: matchedThread.thread.title }}`
+                : gt`Quick run ${{ title: task.name }}`
           }
           onClick={handleInstantRun}
         >
-          {matchedThread ? (
+          {matchedThread?.thread.running ? (
+            <>
+              <ArrowUpRightIcon className="size-3" />
+              <T>Open</T>
+            </>
+          ) : matchedThread ? (
             <>
               <CornerDownRightIcon className="size-3" />
               <T>Continue</T>

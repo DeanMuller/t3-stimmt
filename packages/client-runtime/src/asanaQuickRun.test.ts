@@ -7,6 +7,7 @@ import {
   asanaThreadTitle,
   buildAsanaQuickRunPrompt,
   findMatchingAsanaThread,
+  hasAsanaFollowUpActions,
   matchAsanaTaskProject,
   threadTitleMatchesFingerprint,
 } from "./asanaQuickRun.ts";
@@ -114,10 +115,66 @@ describe("asanaQuickRun", () => {
         postAsanaResponse: false,
         mergeTarget: "none",
       },
-      continuingThread: true,
+      mode: "continue",
     });
-    expect(continuation).toContain("Continue working on the following Asana task assigned to me:");
-    expect(continuation).toContain("Continue from the existing work in this thread");
+    expect(continuation).toContain("Continue working on Asana task GW-1274 in this thread:");
+    expect(continuation).toContain("Build on the existing work in this thread");
+    expect(continuation).toContain("Latest Asana description");
+
+    const settledFinish = buildAsanaQuickRunPrompt({
+      task: sampleTask,
+      options: {
+        writeAsanaResponse: true,
+        postAsanaResponse: true,
+        mergeTarget: "staging",
+      },
+      mode: "continue",
+    });
+    expect(settledFinish).toContain("Revisit Asana task GW-1274 in this thread");
+    expect(settledFinish).toContain("merge them into the `staging` branch");
+
+    const runningFollowUp = buildAsanaQuickRunPrompt({
+      task: sampleTask,
+      detail: {
+        task: sampleTask,
+        subtasks: [],
+        comments: [
+          {
+            gid: "c1",
+            text: "Please double-check mobile spacing.",
+            createdAt: "2026-12-19T11:00:00.000Z",
+            authorName: "Sarah",
+            resourceSubtype: "comment_added",
+          },
+        ],
+      },
+      options: {
+        writeAsanaResponse: true,
+        postAsanaResponse: true,
+        mergeTarget: "master",
+        syncAsanaComments: true,
+      },
+      mode: "running_followup",
+    });
+    expect(runningFollowUp).toContain("Once your current work on Asana task GW-1274");
+    expect(runningFollowUp).not.toContain("Check mobile cart layout and fix spacing.");
+    expect(runningFollowUp).toContain("Please double-check mobile spacing.");
+    expect(runningFollowUp).toContain("merge them into `master`");
+
+    expect(
+      hasAsanaFollowUpActions({
+        writeAsanaResponse: false,
+        postAsanaResponse: false,
+        mergeTarget: "none",
+      }),
+    ).toBe(false);
+    expect(
+      hasAsanaFollowUpActions({
+        writeAsanaResponse: false,
+        postAsanaResponse: false,
+        mergeTarget: "staging",
+      }),
+    ).toBe(true);
   });
 
   it("matches running and settled threads by fingerprint ID with exact token boundaries", () => {

@@ -59,7 +59,19 @@ const LIVE_POLL_INTERVAL_MS = 60_000;
 const ALL_PROJECTS_FILTER = "__all__";
 
 type GroupByMode = "section" | "project";
-type SortMode = "due" | "modified" | "name";
+type SortMode = "project" | "due" | "modified" | "name";
+
+function compareDueDates(a: AsanaTaskSummary, b: AsanaTaskSummary): number {
+  if (a.dueOn && b.dueOn) {
+    const cmp = a.dueOn.localeCompare(b.dueOn);
+    if (cmp !== 0) return cmp;
+  } else if (a.dueOn) {
+    return -1;
+  } else if (b.dueOn) {
+    return 1;
+  }
+  return (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "");
+}
 
 function sortTasks(
   tasks: ReadonlyArray<AsanaTaskSummary>,
@@ -68,16 +80,17 @@ function sortTasks(
   const copy = [...tasks];
   copy.sort((a, b) => {
     if (a.completed !== b.completed) return a.completed ? 1 : -1;
+    if (sortBy === "project") {
+      const aProject = a.projects[0]?.name ?? "";
+      const bProject = b.projects[0]?.name ?? "";
+      if (aProject && !bProject) return -1;
+      if (!aProject && bProject) return 1;
+      const projectCmp = aProject.localeCompare(bProject);
+      if (projectCmp !== 0) return projectCmp;
+      return compareDueDates(a, b);
+    }
     if (sortBy === "due") {
-      if (a.dueOn && b.dueOn) {
-        const cmp = a.dueOn.localeCompare(b.dueOn);
-        if (cmp !== 0) return cmp;
-      } else if (a.dueOn) {
-        return -1;
-      } else if (b.dueOn) {
-        return 1;
-      }
-      return (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "");
+      return compareDueDates(a, b);
     }
     if (sortBy === "modified") {
       return (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "");
@@ -98,25 +111,41 @@ function groupTasks(
 }> {
   const buckets = new Map<
     string,
-    { readonly label: string; readonly tasks: Array<AsanaTaskSummary> }
+    {
+      readonly label: string;
+      readonly isFallback: boolean;
+      readonly tasks: Array<AsanaTaskSummary>;
+    }
   >();
   for (const task of tasks) {
-    const label =
-      groupBy === "project"
-        ? (task.projects[0]?.name ?? fallbackGroupLabel)
-        : (task.assigneeSectionName ?? fallbackGroupLabel);
-    const key = label.toLowerCase();
+    const rawLabel =
+      groupBy === "project" ? (task.projects[0]?.name ?? null) : task.assigneeSectionName;
+    const isFallback = rawLabel === null;
+    const label = rawLabel ?? fallbackGroupLabel;
+    const key = isFallback ? "__fallback__" : label.toLowerCase();
     const existing = buckets.get(key);
     if (existing) {
       existing.tasks.push(task);
     } else {
-      buckets.set(key, { label, tasks: [task] });
+      buckets.set(key, { label, isFallback, tasks: [task] });
     }
   }
-  return [...buckets.entries()].map(([key, bucket]) => ({
+  const entries = [...buckets.entries()].map(([key, bucket]) => ({
     key,
     label: bucket.label,
+    isFallback: bucket.isFallback,
     tasks: bucket.tasks,
+  }));
+  if (groupBy === "project") {
+    entries.sort((a, b) => {
+      if (a.isFallback !== b.isFallback) return a.isFallback ? 1 : -1;
+      return a.label.localeCompare(b.label);
+    });
+  }
+  return entries.map(({ key, label, tasks: bucketTasks }) => ({
+    key,
+    label,
+    tasks: bucketTasks,
   }));
 }
 
@@ -143,8 +172,8 @@ export function AsanaPage() {
   const [includeCompleted, setIncludeCompleted] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [asanaProjectFilter, setAsanaProjectFilter] = useState<string>(ALL_PROJECTS_FILTER);
-  const [groupBy, setGroupBy] = useState<GroupByMode>("section");
-  const [sortBy, setSortBy] = useState<SortMode>("due");
+  const [groupBy, setGroupBy] = useState<GroupByMode>("project");
+  const [sortBy, setSortBy] = useState<SortMode>("project");
   const [selectedTaskGid, setSelectedTaskGid] = useState<string | null>(null);
 
   const [tokenDraft, setTokenDraft] = useState("");
@@ -591,21 +620,31 @@ export function AsanaPage() {
                     <Select
                       value={sortBy}
                       onValueChange={(value) => {
-                        if (value === "due" || value === "modified" || value === "name") {
+                        if (
+                          value === "project" ||
+                          value === "due" ||
+                          value === "modified" ||
+                          value === "name"
+                        ) {
                           setSortBy(value);
                         }
                       }}
                     >
                       <SelectTrigger aria-label={gt`Sort Asana tasks`} size="sm" className="w-36">
                         <SelectValue>
-                          {sortBy === "due"
-                            ? gt`Due date`
-                            : sortBy === "modified"
-                              ? gt`Recently updated`
-                              : gt`Title`}
+                          {sortBy === "project"
+                            ? gt`Project`
+                            : sortBy === "due"
+                              ? gt`Due date`
+                              : sortBy === "modified"
+                                ? gt`Recently updated`
+                                : gt`Title`}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectPopup>
+                        <SelectItem value="project">
+                          <T>Project</T>
+                        </SelectItem>
                         <SelectItem value="due">
                           <T>Due date</T>
                         </SelectItem>
@@ -625,11 +664,11 @@ export function AsanaPage() {
                         if (picked === "section" || picked === "project") setGroupBy(picked);
                       }}
                     >
-                      <ToggleGroupItem value="section">
-                        <T>By section</T>
-                      </ToggleGroupItem>
                       <ToggleGroupItem value="project">
                         <T>By project</T>
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="section">
+                        <T>By section</T>
                       </ToggleGroupItem>
                     </ToggleGroup>
 

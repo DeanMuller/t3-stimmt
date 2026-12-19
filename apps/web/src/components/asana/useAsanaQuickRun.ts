@@ -4,6 +4,7 @@ import {
   asanaThreadTitle,
   buildAsanaQuickRunPrompt,
   findMatchingAsanaThread,
+  hasAsanaFollowUpActions,
   type AsanaMatchableThread,
   type AsanaQuickRunOptions,
   type AsanaThreadMatch,
@@ -40,6 +41,7 @@ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { asanaEnvironment } from "../../state/asana";
 import { readThreadShells } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -233,6 +235,31 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
         : ((await resolveMatchingThread(input.task, input.project?.id))?.thread ?? null);
 
     if (existingThread !== null) {
+      if (existingThread.running && !hasAsanaFollowUpActions(input.options)) {
+        setLaunchingTaskGid(null);
+        await navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(scopeThreadRef(environmentId, existingThread.id)),
+        });
+        return true;
+      }
+
+      let resolvedDetail = input.detail ?? null;
+      const wantsFreshDetail = !existingThread.running || input.options.syncAsanaComments === true;
+      if (resolvedDetail === null && wantsFreshDetail) {
+        const fetched = await executeAtomQuery(
+          appAtomRegistry,
+          asanaEnvironment.taskDetail({
+            environmentId,
+            input: { taskGid: input.task.gid },
+          }),
+          { reportFailure: false },
+        );
+        if (fetched._tag === "Success") {
+          resolvedDetail = fetched.value;
+        }
+      }
+
       const threadProjectSettings = resolveProjectSettings(
         serverSettings,
         existingThread.projectId,
@@ -240,9 +267,9 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
       );
       const prompt = buildAsanaQuickRunPrompt({
         task: input.task,
-        detail: input.detail,
+        detail: resolvedDetail,
         options: input.options,
-        continuingThread: true,
+        mode: existingThread.running ? "running_followup" : "continue",
       });
       const createdAt = new Date().toISOString();
       const result = await startTurn({
@@ -258,7 +285,7 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
           ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
           runtimeMode: threadProjectSettings.settings.defaultRuntimeMode,
           interactionMode: "default",
-          dispatchMode: "auto",
+          dispatchMode: existingThread.running ? "queue" : "auto",
           createdAt,
         },
       });
@@ -268,13 +295,22 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: gt`Could not continue thread`,
+          title: existingThread.running
+            ? gt`Could not queue follow-up`
+            : gt`Could not continue thread`,
           description:
             error instanceof Error
               ? error.message
               : gt`The server refused to send the follow-up message.`,
         });
         return false;
+      }
+
+      if (existingThread.running) {
+        toastManager.add({
+          type: "info",
+          title: gt`Queued follow-up in running thread`,
+        });
       }
 
       await navigate({
@@ -392,7 +428,7 @@ export function useAsanaQuickRun(environmentId: EnvironmentId | null) {
         task: input.task,
         detail: input.detail,
         options: input.options,
-        continuingThread: true,
+        mode: existingThread.running ? "running_followup" : "continue",
       });
       useComposerDraftStore.getState().setPrompt(threadRef, prompt);
       await navigate({
