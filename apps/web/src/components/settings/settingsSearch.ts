@@ -1462,6 +1462,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("linear jira issues tracker team api key connect bind project")],
   },
   {
+    id: "asana",
+    title: msg("Asana"),
+    to: "/settings/source-control",
+    scope: "environment-defaults",
+    searchTerms: [msg("asana tasks personal access token workspace project mapping")],
+  },
+  {
     id: "source-control",
     title: msg("Source control"),
     to: "/settings/source-control",

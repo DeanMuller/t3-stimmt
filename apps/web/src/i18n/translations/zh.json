@@ -6099,6 +6099,7 @@
   "5e80a98bcdfca4b7": "打开 WSL 文件夹",
   "62b66356b58cb841": "打开 PR",
   "6e63446be265174c": "打开 issue",
+  "46b3092f17aabaed": "Open Asana tasks",
   "c239ef746faef305": "在其他应用中使用 T3 Code（MCP）",
   "c4a57796810f295b": "打开工作流",
   "cb786d50180baabf": "打开用量",
@@ -7670,7 +7671,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ]
       }
@@ -8430,6 +8435,22 @@
   "516ba3b741c07f77": "无效的终端启动参数",
   "49413c094f376c9d": "此环境无法报告用量。",
   "78a3c5c5e2ef4710": "此连接无法更改会话或项目。",
+  "038f603ab75f071b": "Recently assigned",
+  "1eed2eeadaacb4ee": "Could not connect to Asana.",
+  "50185aee78098d0f": "Could not save project mapping",
+  "7c132fecdc570a04": "The server refused the update.",
+  "6c54b744792dbe2d": "Saved Asana project mapping",
+  "584d0835c6bfe6b3": "All Asana projects",
+  "7d81ace0b432468b": "Asana breadcrumb",
+  "393218fc82ae0997": "Refresh Asana tasks",
+  "7bc45d16a87664fc": "Asana settings",
+  "5e25a477e082f709": "Paste Asana Personal Access Token",
+  "bf5441889c7a32dd": "Search assigned Asana tasks",
+  "76ea1533c56177e9": "Search assigned tasks, IDs, projects...",
+  "506ee6ed3900d5d0": "Asana workspace",
+  "65e14736f86e6c26": "Filter by Asana project",
+  "015b0174b95af631": "Sort Asana tasks",
+  "3de7263b69b43355": "Due date",
   "6299380f954608f7": "无法访问此环境。请重试。",
   "697606d455431465": "此登录链接不完整",
   "f3232d0fa98c4014": "请关闭此页面，然后从你的智能体重新发起登录。",
@@ -11906,6 +11927,24 @@
   "ad695bcabf50c396": "由我创建",
   "8da8a448c6efc2b2": "提及我",
   "29d8b88c443dab1f": "最近更新",
+  "b8280dcc9dac7ca8": "Title",
+  "c007352a15279d6f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task assigned to you"],
+        "other": [["count"], " tasks assigned to you"]
+      }
+    ]
+  ],
+  "f87a58f0ab09fe0a": "Asana",
+  "cb48165cfef6171c": "No connected environment",
+  "b61973141a03cb10": "Connect a T3 Code environment to load your assigned Asana tasks.",
+  "895cdd5951afc90f": "Could not reach Asana",
+  "b5e876446bc7106c": "Connect Asana",
+  "af6bdafddee8ab6f": "Paste an Asana Personal Access Token to load tasks assigned to you live and quick-run T3 threads with response drafting, Asana posting, or staging/master merges.",
+  "c404674ac931b4cd": "Connecting…",
   "b09ad1ea73a1d76c": "最新",
   "ee07a37a7d4fa36f": "下一页加载失败。",
   "2efc3a752cd1f1d3": [
@@ -12605,7 +12644,17 @@
   "ec4bf0bce12d6b9c": "正在关联…",
   "3e42814d5a07cf27": "关联",
   "2fa87a620c5db1e0": "关联 PR",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " 想要合并到 ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 想要合并到 ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "无法保存维护者权限",
   "0132728080519974": [
     "复制 ",
@@ -13455,6 +13504,23 @@
   ],
   "17d60a07476eb42f": "审查者",
   "ab8222ce9132da09": "描述",
+  "ea1dc94f0522bfe1": "No description on this Asana task.",
+  "5ebabbe3ee7a3692": [
+    "Subtasks (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "98aab6005ad3a336": [
+    "Comments (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "6c14b6f2efbf820c": "请在“设置 → 版本控制与 issue”中检查审查导览模型。",
   "0ca61af04ea4ec60": "正在阅读更改…",
   "8ef41b4800721c82": "正在编写审查导览",
@@ -13964,6 +14030,17 @@
   "2e3383ea80b314bd": "机器人评论",
   "5d74e0f8203d214e": "已解决或已撤销",
   "98707f319f98bb28": "还没有评论。",
+  "560a4b6f36799c09": "Posting…",
+  "ae120aa25fcbf733": "Post to Asana",
+  "043782dcd6969eb0": ["Quick run ", ["title"]],
+  "93ec9a985b610ffd": ["Quick run options for ", ["title"]],
+  "4e87e902dffe3485": "Run",
+  "a38f0f9a88e3b947": "No connected environment",
+  "0c9c3a1a7aa36edd": "Connect an environment before running an Asana task.",
+  "96ae6672e460e753": "No model available",
+  "d9eddd6471fef9f2": "Enable a provider and model in Settings before launching a thread.",
+  "b08ba8b4cd4c5891": "Could not launch thread",
+  "42c6781ca3df8b51": "The server refused to start this thread.",
   "3c9a17a702c9f5e4": [
     "仅显示最近 ",
     {
@@ -14160,7 +14237,14 @@
   "90084d8fffa782d8": "由你关联",
   "d7ed527e069220cf": "从本会话创建",
   "8f6d43742110dd63": "由智能体关联",
-  "a3d03da7c8b9912e": ["关联于", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "关联于",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "在堆叠中发现",
   "edd5611a96a67013": "已忽略",
   "3d6039f3e56f6448": "等待托管平台状态",
@@ -14186,8 +14270,24 @@
   "4b45e056cfaefaf6": "从会话中忽略",
   "5f029a6440de2840": "已关联项不可用",
   "f4c3f09d10b451b3": "此会话的环境不可用。",
-  "d2645d42c8609ac7": [["count", "plural", { "other": ["已关联 ", ["count"], " 个"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 个开放"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已关联 ", ["count"], " 个"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个开放"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
   "a4e0e1e0bad3dcd8": "没有已关联的 PR",
@@ -14727,6 +14827,14 @@
       "v": "v"
     }
   ],
+  "1f19033e010c775e": "Could not update the Asana connection.",
+  "92b2d7b15a96ffdb": "Could not save the Asana workspace.",
+  "0ea1a2df381e9f30": "Could not remove the project mapping.",
+  "4bef9a6262a7de2a": "Asana",
+  "df45d725568ec33e": "Could not load Asana status",
+  "ddd5c9d01bfd0952": "Asana live connection",
+  "e4045b271afe45f1": "Personal Access Token",
+  "c484e85a9300ea54": "Paste Asana PAT",
   "71b051cc106b540c": [
     [
       "count",
@@ -14831,7 +14939,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -15154,6 +15270,12 @@
   ],
   "d7acad5dde4c1d1b": "正在检查 API 密钥…",
   "8257030da7a4ad4e": "模型",
+  "6450409dc9131f92": "Write response for Asana",
+  "4be42ee00b669c5d": "Draft a status update summarizing the changes for this task.",
+  "a20dbd58824f674d": "Post response directly to Asana",
+  "81a6a52313c51791": "Agent posts the update directly as an Asana comment when done.",
+  "540be4111dbc50ba": "Leave unchecked to review the drafted reply in T3 before posting.",
+  "96603fa6e4a58e73": "Merge after run",
   "e3202f9db28aaf1c": [
     "请让 ",
     {
@@ -15239,12 +15361,54 @@
   ],
   "631ca7968ee42f73": "如果登录后没有返回 T3 Code，请粘贴最后一个 localhost 页面的 URL。",
   "90f46dbf8782cfde": "连接",
+  "12c8f7f7f92f0f1c": "You can also set ASANA_ACCESS_TOKEN on the server or create a token in",
+  "f381fe03f3027475": "Asana Developer Console",
+  "24a389eb0d168ff1": "All Asana projects",
+  "3dbec66ca47d8908": "Due date",
+  "3d09a0b09a4f6800": "Recently updated",
+  "3ac8ed47fe50bd34": "Title",
+  "e1e6b41aa64fe80a": "By section",
+  "aad507377c5c848e": "By project",
+  "e6230e81ed6add5a": "Recently completed",
+  "9e23a61b8944e29c": "No matching Asana tasks",
+  "fb6cb5a31d6a5a0e": "No open tasks assigned to you",
+  "fce0d31626602a1e": "Try clearing your search or project filter.",
+  "3c314937520f1cfd": "Tasks assigned to you in Asana will appear here live.",
+  "92a109e51e23881d": {
+    "i": 1,
+    "v": "v"
+  },
+  "b2bac2d1f1de3f03": "staging",
+  "2c49261e277148bc": "master",
+  "20de0d77d0e53080": ["Run, post to Asana & merge to ", ["branch"]],
+  "8013e3e8033e01c1": ["Run, draft response & merge to ", ["branch"]],
+  "abe3c5d90ad3db35": "Run & post response to Asana",
+  "650b7b229fb4011e": "Run & draft Asana response",
+  "0ceb8382f7fa46db": ["Run & merge to ", ["branch"]],
+  "79b0864aa8274031": "Run",
+  "3efa98f0bdd85d51": "Target T3 project",
+  "727ca118d2b4c130": "Choose project",
+  "a8ec62c7f91fd4fb": "Model for quick run",
   "2c2103f711ffceb5": "尝试在浏览器中登录",
   "f2400365e53495c3": "其他连接方式",
   "90ad13e5c4703e22": "使用 T3 桌面版自动返回",
   "ee07cdc25d1562d0": "更新 Codex",
   "c4e68ca143d1cb28": "切换账户",
   "d356add77d113720": "断开连接",
+  "346bb9b9c8678e2f": "Stored securely on the server.",
+  "a887fd39ff6c3039": "Create one in Asana",
+  "6b1da89bf7daab6e": "Update",
+  "9614a786284dcea6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " → ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "ad6392ce4488c5dc": "使用现有 CLI",
   "a7c971fa72a5be93": "T3 Connect 设备",
   "9cadf972da80c2d7": ["撤销 ", ["name"], "？"],
@@ -16662,6 +16826,16 @@
   "fe36b9c792852ca1": "新会话的起始工作区。项目及其 t3.json 可以覆盖此设置。",
   "7e8a1d4610743a59": "重置默认工作区为默认值",
   "8a0d63098b57730b": "默认工作区",
+  "8ac86508206d2170": "Workspace used to list tasks assigned to you.",
+  "621ef04640054998": "Default Asana workspace",
+  "9afc3f3e1bcc4e67": "Choose workspace",
+  "b3ea19d15e097df3": "Saved project mappings",
+  "d420ac7bd0608dc2": "Asana projects manually mapped to local T3 Code projects.",
+  "f04da6742f35eb16": ["Remove project mapping ", ["gid"]],
+  "20151dec58b57f15": "From environment",
+  "6e2442124edc231e": "Token rejected",
+  "353237adc7b8cf1a": "Connected to Asana for live assigned tasks and quick-run threads.",
+  "d0b74f14a38c94ad": "Connect with an Asana Personal Access Token to view assigned tasks and launch threads from the Asana tab.",
   "8c7ad7f810c97e18": "不可用",
   "8ee7d7ae0ae8d019": "默认模型的提供方额度耗尽时，新会话使用此模型。",
   "63e5ae80405f2664": "重置备用模型为默认值",
@@ -16813,6 +16987,17 @@
     " 使用自己的命令来准备工作树线程。这些命令在此环境的机器上以你的权限运行，并且只按此处批准的内容运行：内容发生更改的命令需要重新批准。"
   ],
   "8e73b883d41d4102": "关闭",
+  "59ca7a77e416c6a7": "Extra instructions",
+  "03733e9411465eb5": "+ Add extra instructions",
+  "fabaad95b647ea7a": "Open in draft",
+  "05ea634b9f6b3518": "Could not post comment to Asana",
+  "6800b74f0c3684af": "The Asana request failed.",
+  "73ba210155f8a77e": "Comment posted to Asana",
+  "8d94455e66bad147": "Refresh task details",
+  "45ab491a47abb5f0": "Open task in Asana",
+  "30bbcea8713f5b8c": "Close task detail",
+  "e3888f83f590443e": "Write a comment to post directly to Asana...",
+  "496f4b9a48eba645": "Completed",
   "f6a91589456cca50": "已批准",
   "c92657bb7f2293ff": "待批准",
   "f1e5c1be1ac92361": "批准",
@@ -18950,6 +19135,16 @@
   "2c7c50c2fa083703": "删除旧轮转日志",
   "9b4cb2120752a649": "删除超过设定天数且不再写入的轮转日志文件。保留当前日志。",
   "80d58a3fd4e4212a": "项目",
+  "428488fe61eff31f": [
+    "Remember for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "933a44d7388fc79d": "Add a project in T3 Code first to launch threads from Asana tasks.",
+  "d1c751f4ebde4dc8": "Worktree",
+  "88516c68e8bb86e0": "Local",
   "de770505be25f1ff": "文件夹",
   "ada7b9a4d96959d2": "会话",
   "3c0300c97b7abfeb": [
@@ -19814,6 +20009,10 @@
   "7044ba9a74911be1": "项目概览",
   "cb8537abe04821da": "名称 图标 表情 图片 工作副本 移除 删除",
   "6a8eb002d70c2a5f": "默认模型",
+  "50da26b0dd424d81": "Optional extra guidance for this run...",
+  "19591e084bdb3559": "Quick-run T3 thread",
+  "4209411fea1a3bbf": "Mapped project",
+  "c27cdd1852ae1dfc": "Auto-matched",
   "467875da50db85b7": "新会话 项目 提供方 推理强度",
   "7faaa0f1c83fec5b": "备用 智能体 提供方 用量用尽 新会话",
   "6d8e3d01a4c7a48f": "新会话 默认 运行时 模式 监督 批准 自动接受编辑 完全访问",
@@ -19965,6 +20164,7 @@
   "28245cf117e2dba3": "默认合并方式",
   "05687ad16a38bd2d": "PR 合并 压缩 变基 上次选择",
   "8741aa00df2aae1a": "linear jira issue 跟踪器 团队 api 密钥 连接 绑定 项目",
+  "a60fc7d58ebd5685": "asana tasks personal access token workspace project mapping",
   "c3b53d05717c10dd": "版本控制",
   "21eb8942d936fa12": "Git 获取间隔",
   "ae890328c0aa7f00": "自动 远程分支 刷新 后台 凭据 安全 密钥 秒 关闭",
@@ -20048,6 +20248,7 @@
   "2fbd421139ce3c29": "后退",
   "c4828c33d09ed09c": "前进",
   "18600b36873c0a35": "T3 Code 首页",
+  "05ddc5dbd816df6a": "Asana tasks",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -21984,8 +22185,24 @@
   "f98a3eced4876b0c": "娱乐与生活",
   "99787fcc8906b220": "表情",
   "9f218771174cc38d": "字母图标",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -22000,8 +22217,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["已搜索 T3 工具 ", ["count"], " 次"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["尝试搜索 T3 工具 ", ["count"], " 次"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22075,8 +22308,22 @@
   "a0a40e4f3b7652dd": [["label"], "条目"],
   "6bfbb7478e35f0f6": "词典",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": ["（经由 ", { "i": 3, "v": "v" }, "）"] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "（经由 ",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "）"
+      ]
+    }
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "c626556267b04869": "听写内容未发送。请先安全保存或移除原草稿中的密钥，然后重新发送。",
@@ -22100,9 +22347,23 @@
     " 所有者的设置。"
   ],
   "a21254b9f28477f8": [["repository"], " 使用的 ", ["label"], " 账户"],
-  "ee6b90e6f14ca6b5": ["默认（", { "t": "RedactedLogin", "i": 1 }, "）"],
+  "ee6b90e6f14ca6b5": [
+    "默认（",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    "）"
+  ],
   "affaa9baf4210546": "默认",
-  "9074ac3bf0bf490a": ["此登录账户已不再登录，因此 ", { "i": 1, "v": "v" }, " 使用默认账户。"],
+  "9074ac3bf0bf490a": [
+    "此登录账户已不再登录，因此 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 使用默认账户。"
+  ],
   "4e1b110c75783939": "清除覆盖",
   "8c55d525001ecbb6": "仓库所有者",
   "4e15e440ba9dc3f5": "仓库",

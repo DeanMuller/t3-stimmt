@@ -492,6 +492,14 @@
       "types": "./src/state/issueTrackers.ts",
       "default": "./src/state/issueTrackers.ts"
     },
+    "./state/asana": {
+      "types": "./src/state/asana.ts",
+      "default": "./src/state/asana.ts"
+    },
+    "./asana-quick-run": {
+      "types": "./src/asanaQuickRun.ts",
+      "default": "./src/asanaQuickRun.ts"
+    },
     "./state/source-control": {
       "types": "./src/state/sourceControl.ts",
       "default": "./src/state/sourceControl.ts"

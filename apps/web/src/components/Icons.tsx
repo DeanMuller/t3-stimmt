@@ -677,3 +677,11 @@ export const AlarmClockFilledIcon: Icon = (props) => (
     {...props}
   />
 );
+
+export const AsanaIcon: Icon = (props) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
+    <circle cx="12" cy="7.2" r="4.1" />
+    <circle cx="6.2" cy="16.8" r="4.1" />
+    <circle cx="17.8" cy="16.8" r="4.1" />
+  </svg>
+);

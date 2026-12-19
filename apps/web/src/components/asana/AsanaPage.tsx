@@ -1,0 +1,730 @@
+import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { AsanaTaskSummary, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { T, useGT, Var, plural, part } from "gt-react";
+import { ExternalLinkIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { Fragment, useEffect, useEffectEvent, useState } from "react";
+
+import { isElectron } from "~/env";
+import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useNowMinute } from "~/hooks/useNowMinute";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { asanaEnvironment } from "~/state/asana";
+import { useProjects } from "~/state/entities";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { useEnvironmentQuery } from "~/state/query";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { AsanaIcon } from "../Icons";
+import { RelativeTime } from "../RelativeTime";
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
+import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { SecretInput } from "../settings/SecretInput";
+import { Badge } from "../ui/badge";
+import { Button, InlineButton } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "../ui/empty";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { RefreshIcon } from "../ui/refresh-icon";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Separator } from "../ui/separator";
+import { SidebarInset } from "../ui/sidebar";
+import { Skeleton } from "../ui/skeleton";
+import { toastManager } from "../ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { AsanaTaskDetailPanel } from "./AsanaTaskDetailPanel";
+import { AsanaTaskRow } from "./AsanaTaskRow";
+import { useAsanaQuickRun } from "./useAsanaQuickRun";
+
+const ASANA_PAT_HELP_URL = "https://app.asana.com/0/my-apps";
+const LIVE_POLL_INTERVAL_MS = 60_000;
+const ALL_PROJECTS_FILTER = "__all__";
+
+type GroupByMode = "section" | "project";
+type SortMode = "due" | "modified" | "name";
+
+function sortTasks(
+  tasks: ReadonlyArray<AsanaTaskSummary>,
+  sortBy: SortMode,
+): Array<AsanaTaskSummary> {
+  const copy = [...tasks];
+  copy.sort((a, b) => {
+    if (a.completed !== b.completed) return a.completed ? 1 : -1;
+    if (sortBy === "due") {
+      if (a.dueOn && b.dueOn) {
+        const cmp = a.dueOn.localeCompare(b.dueOn);
+        if (cmp !== 0) return cmp;
+      } else if (a.dueOn) {
+        return -1;
+      } else if (b.dueOn) {
+        return 1;
+      }
+      return (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "");
+    }
+    if (sortBy === "modified") {
+      return (b.modifiedAt ?? "").localeCompare(a.modifiedAt ?? "");
+    }
+    return a.name.localeCompare(b.name);
+  });
+  return copy;
+}
+
+function groupTasks(
+  tasks: ReadonlyArray<AsanaTaskSummary>,
+  groupBy: GroupByMode,
+  fallbackGroupLabel: string,
+): ReadonlyArray<{
+  readonly key: string;
+  readonly label: string;
+  readonly tasks: Array<AsanaTaskSummary>;
+}> {
+  const buckets = new Map<
+    string,
+    { readonly label: string; readonly tasks: Array<AsanaTaskSummary> }
+  >();
+  for (const task of tasks) {
+    const label =
+      groupBy === "project"
+        ? (task.projects[0]?.name ?? fallbackGroupLabel)
+        : (task.assigneeSectionName ?? fallbackGroupLabel);
+    const key = label.toLowerCase();
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.tasks.push(task);
+    } else {
+      buckets.set(key, { label, tasks: [task] });
+    }
+  }
+  return [...buckets.entries()].map(([key, bucket]) => ({
+    key,
+    label: bucket.label,
+    tasks: bucket.tasks,
+  }));
+}
+
+export function AsanaPage() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { environments } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const allProjects = useProjects();
+
+  const [selectedEnvironmentOverride, setSelectedEnvironmentOverride] =
+    useState<EnvironmentId | null>(null);
+  const environmentId =
+    (selectedEnvironmentOverride !== null &&
+    environments.some((env) => env.environmentId === selectedEnvironmentOverride)
+      ? selectedEnvironmentOverride
+      : null) ??
+    primaryEnvironmentId ??
+    environments[0]?.environmentId ??
+    null;
+
+  const [workspaceOverride, setWorkspaceOverride] = useState<string | null>(null);
+  const [includeCompleted, setIncludeCompleted] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [asanaProjectFilter, setAsanaProjectFilter] = useState<string>(ALL_PROJECTS_FILTER);
+  const [groupBy, setGroupBy] = useState<GroupByMode>("section");
+  const [sortBy, setSortBy] = useState<SortMode>("due");
+  const [selectedTaskGid, setSelectedTaskGid] = useState<string | null>(null);
+
+  const [tokenDraft, setTokenDraft] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const [savingMapping, setSavingMapping] = useState(false);
+
+  const tasksQuery = useEnvironmentQuery(
+    environmentId === null
+      ? null
+      : asanaEnvironment.myTasks({
+          environmentId,
+          input: {
+            ...(workspaceOverride ? { workspaceGid: workspaceOverride } : {}),
+            includeCompleted,
+          },
+        }),
+  );
+
+  const connect = useAtomCommand(asanaEnvironment.connect, { reportFailure: false });
+  const setConfig = useAtomCommand(asanaEnvironment.setConfig, { reportFailure: false });
+  const quickRun = useAsanaQuickRun(environmentId);
+
+  const refreshLive = useEffectEvent(() => {
+    if (!tasksQuery.isPending) tasksQuery.refresh();
+  });
+
+  useLiveRefresh(
+    () => {
+      refreshLive();
+    },
+    { key: `${environmentId ?? "none"}:${workspaceOverride ?? ""}:${String(includeCompleted)}` },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls live Asana tasks every 60s while the window is visible
+  useEffect(() => {
+    if (environmentId === null) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        refreshLive();
+      }
+    }, LIVE_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [environmentId]);
+
+  const data = tasksQuery.data;
+  const connection = data?.connection ?? null;
+  const allTasks = data?.tasks ?? [];
+  const environmentProjects = allProjects.filter(
+    (project) => project.environmentId === environmentId && project.isScratch !== true,
+  );
+  const projectMappings = connection?.projectMappings ?? {};
+
+  const asanaProjectOptions = (() => {
+    const map = new Map<string, string>();
+    for (const task of allTasks) {
+      for (const project of task.projects) {
+        if (!map.has(project.gid)) map.set(project.gid, project.name);
+      }
+    }
+    return [...map.entries()]
+      .map(([gid, name]) => ({ gid, name }))
+      .toSorted((a, b) => a.name.localeCompare(b.name));
+  })();
+
+  const queryNormalized = searchQuery.trim().toLowerCase();
+  const filteredTasks = sortTasks(
+    allTasks.filter((task) => {
+      if (
+        asanaProjectFilter !== ALL_PROJECTS_FILTER &&
+        !task.projects.some((project) => project.gid === asanaProjectFilter)
+      ) {
+        return false;
+      }
+      if (!queryNormalized) return true;
+      const haystack = [
+        task.name,
+        task.customId ?? "",
+        task.notes,
+        task.assigneeSectionName ?? "",
+        ...task.projects.map((project) => project.name),
+        ...task.tags.map((tag) => tag.name),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(queryNormalized);
+    }),
+    sortBy,
+  );
+
+  const grouped = groupTasks(
+    filteredTasks,
+    groupBy,
+    groupBy === "project" ? gt`No project` : gt`Recently assigned`,
+  );
+
+  const selectedTask =
+    selectedTaskGid === null
+      ? null
+      : (allTasks.find((task) => task.gid === selectedTaskGid) ?? null);
+  const todayIso = useNowMinute().slice(0, 10);
+
+  const handleConnect = async () => {
+    const token = tokenDraft.trim();
+    if (environmentId === null || token.length === 0 || connecting) return;
+    setConnecting(true);
+    setConnectError(null);
+    const result = await connect({
+      environmentId,
+      input: { token },
+    });
+    setConnecting(false);
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      setConnectError(asanaErrorMessage(error) ?? gt`Could not connect to Asana.`);
+      return;
+    }
+    setTokenDraft("");
+    tasksQuery.refresh();
+  };
+
+  const handleWorkspaceChange = async (workspaceGid: string | null) => {
+    if (!workspaceGid || environmentId === null) return;
+    setWorkspaceOverride(workspaceGid);
+    setAsanaProjectFilter(ALL_PROJECTS_FILTER);
+    await setConfig({
+      environmentId,
+      input: { workspaceGid },
+    });
+    tasksQuery.refresh();
+  };
+
+  const handleSaveMapping = async (asanaProjectGid: string, projectId: ProjectId) => {
+    if (environmentId === null || savingMapping) return;
+    setSavingMapping(true);
+    const result = await setConfig({
+      environmentId,
+      input: { projectMappings: { [asanaProjectGid]: projectId } },
+    });
+    setSavingMapping(false);
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not save project mapping`,
+        description: asanaErrorMessage(error) ?? gt`The server refused the update.`,
+      });
+      return;
+    }
+    tasksQuery.refresh();
+    toastManager.add({
+      type: "success",
+      title: gt`Saved Asana project mapping`,
+    });
+  };
+
+  const isConnected = connection !== null && connection.connected && connection.user !== null;
+  const activeWorkspace = connection?.workspaces.find(
+    (workspace) => workspace.gid === (workspaceOverride ?? connection.selectedWorkspaceGid),
+  );
+  const selectedAsanaProjectName =
+    asanaProjectFilter === ALL_PROJECTS_FILTER
+      ? gt`All Asana projects`
+      : (asanaProjectOptions.find((option) => option.gid === asanaProjectFilter)?.name ??
+        gt`All Asana projects`);
+  const includeCompletedId = "asana-include-completed";
+
+  return (
+    <SidebarInset
+      {...workspaceAreaProps("asana", 1)}
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
+      <div className="relative flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+          <WorkspacePageHeader
+            electron={isElectron}
+            reserveNativeControls={selectedTask === null}
+            className="relative bg-background"
+          >
+            <WorkspaceBreadcrumb ariaLabel={gt`Asana breadcrumb`}>
+              <WorkspaceBreadcrumbItem current>
+                <span className="inline-flex items-center gap-1.5">
+                  <AsanaIcon className="size-3.5 text-muted-foreground" />
+                  <h1 className="truncate">
+                    <T>Asana</T>
+                  </h1>
+                </span>
+              </WorkspaceBreadcrumbItem>
+            </WorkspaceBreadcrumb>
+
+            {isConnected && connection.user ? (
+              <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
+                <span className="size-2 rounded-full bg-success" aria-hidden />
+                <span className="truncate">{connection.user.name}</span>
+                {data?.fetchedAt ? (
+                  <span className="text-muted-foreground/70">
+                    · <RelativeTime timestamp={data.fetchedAt} />
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="min-w-0 flex-1" />
+
+            <div
+              className="flex items-center gap-1.5 [-webkit-app-region:no-drag]"
+              data-workspace-titlebar-controls
+            >
+              {environments.length > 1 && environmentId !== null ? (
+                <Select
+                  value={environmentId}
+                  onValueChange={(value) => {
+                    if (value) {
+                      setSelectedEnvironmentOverride(value as EnvironmentId);
+                      setSelectedTaskGid(null);
+                    }
+                  }}
+                >
+                  <SelectTrigger aria-label={gt`Environment`} size="sm" className="w-36">
+                    <SelectValue>
+                      {environments.find((env) => env.environmentId === environmentId)?.label ??
+                        environmentId}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {environments.map((env) => (
+                      <SelectItem key={env.environmentId} value={env.environmentId}>
+                        {env.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : null}
+
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label={gt`Refresh Asana tasks`}
+                disabled={tasksQuery.isPending || environmentId === null}
+                onClick={tasksQuery.refresh}
+              >
+                <RefreshIcon size="sm" refreshing={tasksQuery.isPending} />
+              </Button>
+
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label={gt`Asana settings`}
+                onClick={() => void navigate({ to: "/settings/source-control", hash: "asana" })}
+              >
+                <SettingsIcon className="size-3.5" />
+              </Button>
+            </div>
+          </WorkspacePageHeader>
+
+          <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+            <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
+              {environmentId === null ? (
+                <Empty className="flex-1">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <AsanaIcon className="size-5" />
+                    </EmptyMedia>
+                    <EmptyTitle>
+                      <T>No connected environment</T>
+                    </EmptyTitle>
+                    <EmptyDescription>
+                      <T>Connect a T3 Code environment to load your assigned Asana tasks.</T>
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : tasksQuery.isPending && data === null ? (
+                <div className="flex flex-col gap-3 py-2">
+                  <Skeleton className="h-9 w-full" />
+                  <Skeleton className="h-14 w-full" />
+                  <Skeleton className="h-14 w-full" />
+                  <Skeleton className="h-14 w-full" />
+                </div>
+              ) : tasksQuery.error !== null && data === null ? (
+                <Empty className="flex-1">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <AsanaIcon className="size-5" />
+                    </EmptyMedia>
+                    <EmptyTitle>
+                      <T>Could not reach Asana</T>
+                    </EmptyTitle>
+                    <EmptyDescription>{tasksQuery.error}</EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button size="sm" variant="outline" onClick={tasksQuery.refresh}>
+                      <T>Retry</T>
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : !isConnected ? (
+                <Empty className="flex-1">
+                  <EmptyHeader className="max-w-md">
+                    <EmptyMedia variant="icon">
+                      <AsanaIcon className="size-5" />
+                    </EmptyMedia>
+                    <EmptyTitle>
+                      <T>Connect Asana</T>
+                    </EmptyTitle>
+                    <EmptyDescription>
+                      {connection?.detail ? (
+                        connection.detail
+                      ) : (
+                        <T>
+                          Paste an Asana Personal Access Token to load tasks assigned to you live
+                          and quick-run T3 threads with response drafting, Asana posting, or
+                          staging/master merges.
+                        </T>
+                      )}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent className="w-full max-w-md">
+                    <div className="flex w-full flex-col gap-3">
+                      <div className="flex w-full items-center gap-2">
+                        <SecretInput
+                          size="sm"
+                          value={tokenDraft}
+                          disabled={connecting}
+                          placeholder={gt`Paste Asana Personal Access Token`}
+                          onChange={(event) => setTokenDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (
+                              event.key === "Enter" &&
+                              tokenDraft.trim().length > 0 &&
+                              !connecting
+                            ) {
+                              void handleConnect();
+                            }
+                          }}
+                        />
+                        <Button
+                          size="sm"
+                          disabled={connecting || tokenDraft.trim().length === 0}
+                          onClick={() => void handleConnect()}
+                        >
+                          {connecting ? <T>Connecting…</T> : <T>Connect</T>}
+                        </Button>
+                      </div>
+                      {connectError ? (
+                        <p className="text-xs text-destructive" role="alert">
+                          {connectError}
+                        </p>
+                      ) : null}
+                      <p className="text-xs text-muted-foreground">
+                        <T>
+                          You can also set ASANA_ACCESS_TOKEN on the server or create a token in
+                        </T>{" "}
+                        <InlineButton
+                          render={
+                            <a
+                              href={ASANA_PAT_HELP_URL}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                            />
+                          }
+                        >
+                          <T>Asana Developer Console</T>
+                          <ExternalLinkIcon aria-hidden className="size-3" />
+                        </InlineButton>
+                      </p>
+                    </div>
+                  </EmptyContent>
+                </Empty>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative min-w-52 flex-1">
+                      <Input
+                        size="sm"
+                        value={searchQuery}
+                        aria-label={gt`Search assigned Asana tasks`}
+                        placeholder={gt`Search assigned tasks, IDs, projects...`}
+                        onChange={(event) => setSearchQuery(event.target.value)}
+                      />
+                    </div>
+
+                    {connection.workspaces.length > 1 ? (
+                      <Select
+                        value={workspaceOverride ?? connection.selectedWorkspaceGid ?? ""}
+                        onValueChange={(value) => void handleWorkspaceChange(value)}
+                      >
+                        <SelectTrigger aria-label={gt`Asana workspace`} size="sm" className="w-44">
+                          <SelectValue>{activeWorkspace?.name ?? gt`Workspace`}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {connection.workspaces.map((workspace) => (
+                            <SelectItem key={workspace.gid} value={workspace.gid}>
+                              {workspace.name}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    ) : null}
+
+                    {asanaProjectOptions.length > 0 ? (
+                      <Select
+                        value={asanaProjectFilter}
+                        onValueChange={(value) =>
+                          setAsanaProjectFilter(value ?? ALL_PROJECTS_FILTER)
+                        }
+                      >
+                        <SelectTrigger
+                          aria-label={gt`Filter by Asana project`}
+                          size="sm"
+                          className="w-48"
+                        >
+                          <SelectValue>{selectedAsanaProjectName}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value={ALL_PROJECTS_FILTER}>
+                            <T>All Asana projects</T>
+                          </SelectItem>
+                          {asanaProjectOptions.map((project) => (
+                            <SelectItem key={project.gid} value={project.gid}>
+                              {project.name}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    ) : null}
+
+                    <Select
+                      value={sortBy}
+                      onValueChange={(value) => {
+                        if (value === "due" || value === "modified" || value === "name") {
+                          setSortBy(value);
+                        }
+                      }}
+                    >
+                      <SelectTrigger aria-label={gt`Sort Asana tasks`} size="sm" className="w-36">
+                        <SelectValue>
+                          {sortBy === "due"
+                            ? gt`Due date`
+                            : sortBy === "modified"
+                              ? gt`Recently updated`
+                              : gt`Title`}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="due">
+                          <T>Due date</T>
+                        </SelectItem>
+                        <SelectItem value="modified">
+                          <T>Recently updated</T>
+                        </SelectItem>
+                        <SelectItem value="name">
+                          <T>Title</T>
+                        </SelectItem>
+                      </SelectPopup>
+                    </Select>
+
+                    <ToggleGroup
+                      value={[groupBy]}
+                      onValueChange={(next) => {
+                        const picked = next[0];
+                        if (picked === "section" || picked === "project") setGroupBy(picked);
+                      }}
+                    >
+                      <ToggleGroupItem value="section">
+                        <T>By section</T>
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="project">
+                        <T>By project</T>
+                      </ToggleGroupItem>
+                    </ToggleGroup>
+
+                    <div className="flex items-center gap-1.5 pl-1">
+                      <Checkbox
+                        id={includeCompletedId}
+                        checked={includeCompleted}
+                        onCheckedChange={(checked) => setIncludeCompleted(checked === true)}
+                      />
+                      <Label htmlFor={includeCompletedId}>
+                        <span className="cursor-pointer text-xs text-muted-foreground">
+                          <T>Recently completed</T>
+                        </span>
+                      </Label>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      {gt`${plural(
+                        { count: filteredTasks.length },
+                        {
+                          one: part`${{ count: filteredTasks.length }} task assigned to you`,
+                          other: part`${{ count: filteredTasks.length }} tasks assigned to you`,
+                        },
+                      )}`}
+                    </span>
+                    {activeWorkspace ? (
+                      <Badge variant="secondary" size="sm">
+                        {activeWorkspace.name}
+                      </Badge>
+                    ) : null}
+                  </div>
+
+                  {filteredTasks.length === 0 ? (
+                    <Empty className="flex-1">
+                      <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <SearchIcon className="size-5" />
+                        </EmptyMedia>
+                        <EmptyTitle>
+                          {queryNormalized || asanaProjectFilter !== ALL_PROJECTS_FILTER ? (
+                            <T>No matching Asana tasks</T>
+                          ) : (
+                            <T>No open tasks assigned to you</T>
+                          )}
+                        </EmptyTitle>
+                        <EmptyDescription>
+                          {queryNormalized || asanaProjectFilter !== ALL_PROJECTS_FILTER ? (
+                            <T>Try clearing your search or project filter.</T>
+                          ) : (
+                            <T>Tasks assigned to you in Asana will appear here live.</T>
+                          )}
+                        </EmptyDescription>
+                      </EmptyHeader>
+                    </Empty>
+                  ) : (
+                    <div className="flex flex-col gap-5 pb-6">
+                      {grouped.map((group) => (
+                        <section key={group.key} className="flex flex-col gap-1">
+                          <h2 className="flex items-center justify-between gap-2 px-2.5 text-xs font-medium text-muted-foreground">
+                            <span className="truncate">{group.label}</span>
+                            <span className="shrink-0 tabular-nums">
+                              <T>
+                                <Var>{group.tasks.length}</Var>
+                              </T>
+                            </span>
+                          </h2>
+                          <div className="flex flex-col">
+                            {group.tasks.map((task, index) => (
+                              <Fragment key={task.gid}>
+                                {index > 0 ? <Separator /> : null}
+                                <AsanaTaskRow
+                                  task={task}
+                                  todayIso={todayIso}
+                                  selected={selectedTask?.gid === task.gid}
+                                  projects={environmentProjects}
+                                  projectMappings={projectMappings}
+                                  availableModels={quickRun.availableModels}
+                                  resolveDefaultModelSelection={
+                                    quickRun.resolveDefaultModelSelection
+                                  }
+                                  launching={quickRun.launchingTaskGid === task.gid}
+                                  savingMapping={savingMapping}
+                                  onSelect={(gid) =>
+                                    setSelectedTaskGid((current) => (current === gid ? null : gid))
+                                  }
+                                  onSaveMapping={handleSaveMapping}
+                                  onQuickRun={quickRun.quickRun}
+                                  onOpenInDraft={quickRun.openInDraft}
+                                />
+                              </Fragment>
+                            ))}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </WorkspacePageContainer>
+          </div>
+        </div>
+
+        {selectedTask !== null && environmentId !== null ? (
+          <AsanaTaskDetailPanel
+            key={selectedTask.gid}
+            environmentId={environmentId}
+            task={selectedTask}
+            projects={environmentProjects}
+            projectMappings={projectMappings}
+            availableModels={quickRun.availableModels}
+            resolveDefaultModelSelection={quickRun.resolveDefaultModelSelection}
+            launching={quickRun.launchingTaskGid === selectedTask.gid}
+            savingMapping={savingMapping}
+            onClose={() => setSelectedTaskGid(null)}
+            onSaveMapping={handleSaveMapping}
+            onQuickRun={quickRun.quickRun}
+            onOpenInDraft={quickRun.openInDraft}
+          />
+        ) : null}
+      </div>
+    </SidebarInset>
+  );
+}

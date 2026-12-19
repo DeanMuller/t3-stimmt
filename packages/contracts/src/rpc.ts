@@ -249,6 +249,18 @@ import {
   ThreadIssueKey,
 } from "./issue.ts";
 import {
+  AsanaConnectInput,
+  AsanaConnectionStatus,
+  AsanaMyTasksInput,
+  AsanaMyTasksResult,
+  AsanaPostCommentInput,
+  AsanaPostCommentResult,
+  AsanaServiceError,
+  AsanaSetConfigInput,
+  AsanaTaskDetail,
+  AsanaTaskDetailInput,
+} from "./asana.ts";
+import {
   GuestShareCreateError,
   GuestShareCreateInput,
   GuestShareCreateResult,
@@ -786,6 +798,14 @@ export const WS_METHODS = {
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
+
+  // Asana tasks methods
+  asanaStatus: "asana.status",
+  asanaConnect: "asana.connect",
+  asanaSetConfig: "asana.setConfig",
+  asanaMyTasks: "asana.myTasks",
+  asanaTaskDetail: "asana.taskDetail",
+  asanaPostComment: "asana.postComment",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -1716,6 +1736,44 @@ const WsIssueTrackersBindProjectRpc = Rpc.make(WS_METHODS.issueTrackersBindProje
   payload: IssueTrackerBindProjectInput,
   success: Schema.Void,
   error: IssueTrackerRpcError,
+});
+
+const AsanaRpcError = Schema.Union([AsanaServiceError, EnvironmentAuthorizationError]);
+
+const WsAsanaStatusRpc = Rpc.make(WS_METHODS.asanaStatus, {
+  payload: Schema.Struct({}),
+  success: AsanaConnectionStatus,
+  error: AsanaRpcError,
+});
+
+const WsAsanaConnectRpc = Rpc.make(WS_METHODS.asanaConnect, {
+  payload: AsanaConnectInput,
+  success: AsanaConnectionStatus,
+  error: AsanaRpcError,
+});
+
+const WsAsanaSetConfigRpc = Rpc.make(WS_METHODS.asanaSetConfig, {
+  payload: AsanaSetConfigInput,
+  success: AsanaConnectionStatus,
+  error: AsanaRpcError,
+});
+
+const WsAsanaMyTasksRpc = Rpc.make(WS_METHODS.asanaMyTasks, {
+  payload: AsanaMyTasksInput,
+  success: AsanaMyTasksResult,
+  error: AsanaRpcError,
+});
+
+const WsAsanaTaskDetailRpc = Rpc.make(WS_METHODS.asanaTaskDetail, {
+  payload: AsanaTaskDetailInput,
+  success: AsanaTaskDetail,
+  error: AsanaRpcError,
+});
+
+const WsAsanaPostCommentRpc = Rpc.make(WS_METHODS.asanaPostComment, {
+  payload: AsanaPostCommentInput,
+  success: AsanaPostCommentResult,
+  error: AsanaRpcError,
 });
 
 const WsSourceControlLookupRepositoryRpc = Rpc.make(WS_METHODS.sourceControlLookupRepository, {
@@ -2792,6 +2850,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
+  WsAsanaStatusRpc,
+  WsAsanaConnectRpc,
+  WsAsanaSetConfigRpc,
+  WsAsanaMyTasksRpc,
+  WsAsanaTaskDetailRpc,
+  WsAsanaPostCommentRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,

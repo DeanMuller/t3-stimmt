@@ -305,6 +305,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+import { AsanaIcon } from "./Icons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
@@ -2075,6 +2076,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:asana",
+    searchTerms: ["asana", "tasks", "my tasks", "quick run", "stimmt"],
+    title: gt`Open Asana tasks`,
+    icon: <AsanaIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/asana" });
+    },
+  });
 
   actionItems.push({
     kind: "action",

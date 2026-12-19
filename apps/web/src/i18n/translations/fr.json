@@ -6770,6 +6770,7 @@
   "5e80a98bcdfca4b7": "Ouvrir un dossier WSL",
   "62b66356b58cb841": "Ouvrir les pull requests",
   "6e63446be265174c": "Ouvrir les tickets",
+  "46b3092f17aabaed": "Open Asana tasks",
   "c239ef746faef305": "Utiliser T3 Code dans une autre app (MCP)",
   "c4a57796810f295b": "Ouvrir les workflows",
   "cb786d50180baabf": "Ouvrir l’utilisation",
@@ -8450,7 +8451,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8459,7 +8464,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9292,6 +9301,22 @@
   "516ba3b741c07f77": "Paramètres de lancement du terminal non valides",
   "49413c094f376c9d": "Cet environnement n’a pas pu signaler son utilisation.",
   "78a3c5c5e2ef4710": "Cette connexion ne peut pas modifier les fils ni les projets.",
+  "038f603ab75f071b": "Recently assigned",
+  "1eed2eeadaacb4ee": "Could not connect to Asana.",
+  "50185aee78098d0f": "Could not save project mapping",
+  "7c132fecdc570a04": "The server refused the update.",
+  "6c54b744792dbe2d": "Saved Asana project mapping",
+  "584d0835c6bfe6b3": "All Asana projects",
+  "7d81ace0b432468b": "Asana breadcrumb",
+  "393218fc82ae0997": "Refresh Asana tasks",
+  "7bc45d16a87664fc": "Asana settings",
+  "5e25a477e082f709": "Paste Asana Personal Access Token",
+  "bf5441889c7a32dd": "Search assigned Asana tasks",
+  "76ea1533c56177e9": "Search assigned tasks, IDs, projects...",
+  "506ee6ed3900d5d0": "Asana workspace",
+  "65e14736f86e6c26": "Filter by Asana project",
+  "015b0174b95af631": "Sort Asana tasks",
+  "3de7263b69b43355": "Due date",
   "6299380f954608f7": "Impossible de joindre cet environnement. Réessayez.",
   "697606d455431465": "Ce lien de connexion est incomplet",
   "f3232d0fa98c4014": "Fermez cette page et relancez la connexion depuis votre agent.",
@@ -12944,6 +12969,24 @@
   "ad695bcabf50c396": "Ouverts par moi",
   "8da8a448c6efc2b2": "Me mentionnant",
   "29d8b88c443dab1f": "Mises à jour récemment",
+  "b8280dcc9dac7ca8": "Title",
+  "c007352a15279d6f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task assigned to you"],
+        "other": [["count"], " tasks assigned to you"]
+      }
+    ]
+  ],
+  "f87a58f0ab09fe0a": "Asana",
+  "cb48165cfef6171c": "No connected environment",
+  "b61973141a03cb10": "Connect a T3 Code environment to load your assigned Asana tasks.",
+  "895cdd5951afc90f": "Could not reach Asana",
+  "b5e876446bc7106c": "Connect Asana",
+  "af6bdafddee8ab6f": "Paste an Asana Personal Access Token to load tasks assigned to you live and quick-run T3 threads with response drafting, Asana posting, or staging/master merges.",
+  "c404674ac931b4cd": "Connecting…",
   "b09ad1ea73a1d76c": "Plus récents",
   "ee07a37a7d4fa36f": "Le chargement de la page suivante a échoué.",
   "2efc3a752cd1f1d3": [
@@ -13689,7 +13732,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -14556,6 +14609,23 @@
   ],
   "17d60a07476eb42f": "Relecteurs",
   "ab8222ce9132da09": "Description",
+  "ea1dc94f0522bfe1": "No description on this Asana task.",
+  "5ebabbe3ee7a3692": [
+    "Subtasks (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "98aab6005ad3a336": [
+    "Comments (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "6c14b6f2efbf820c": "Vérifiez le modèle du guide de revue dans Paramètres → Gestion de versions et tickets.",
   "0ca61af04ea4ec60": "Lecture de la modification...",
   "8ef41b4800721c82": "Rédaction d’un guide de revue",
@@ -15153,6 +15223,17 @@
   "2e3383ea80b314bd": "Commentaires de bots",
   "5d74e0f8203d214e": "Résolus ou ignorés",
   "98707f319f98bb28": "Pas encore de commentaire.",
+  "560a4b6f36799c09": "Posting…",
+  "ae120aa25fcbf733": "Post to Asana",
+  "043782dcd6969eb0": ["Quick run ", ["title"]],
+  "93ec9a985b610ffd": ["Quick run options for ", ["title"]],
+  "4e87e902dffe3485": "Run",
+  "a38f0f9a88e3b947": "No connected environment",
+  "0c9c3a1a7aa36edd": "Connect an environment before running an Asana task.",
+  "96ae6672e460e753": "No model available",
+  "d9eddd6471fef9f2": "Enable a provider and model in Settings before launching a thread.",
+  "b08ba8b4cd4c5891": "Could not launch thread",
+  "42c6781ca3df8b51": "The server refused to start this thread.",
   "3c9a17a702c9f5e4": [
     "Afficher uniquement les ",
     {
@@ -15348,7 +15429,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15381,10 +15469,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -15971,6 +16073,14 @@
       "v": "v"
     }
   ],
+  "1f19033e010c775e": "Could not update the Asana connection.",
+  "92b2d7b15a96ffdb": "Could not save the Asana workspace.",
+  "0ea1a2df381e9f30": "Could not remove the project mapping.",
+  "4bef9a6262a7de2a": "Asana",
+  "df45d725568ec33e": "Could not load Asana status",
+  "ddd5c9d01bfd0952": "Asana live connection",
+  "e4045b271afe45f1": "Personal Access Token",
+  "c484e85a9300ea54": "Paste Asana PAT",
   "71b051cc106b540c": [
     [
       "count",
@@ -16080,7 +16190,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -16424,6 +16543,12 @@
   ],
   "d7acad5dde4c1d1b": "Recherche d’une clé API…",
   "8257030da7a4ad4e": "Modèle",
+  "6450409dc9131f92": "Write response for Asana",
+  "4be42ee00b669c5d": "Draft a status update summarizing the changes for this task.",
+  "a20dbd58824f674d": "Post response directly to Asana",
+  "81a6a52313c51791": "Agent posts the update directly as an Asana comment when done.",
+  "540be4111dbc50ba": "Leave unchecked to review the drafted reply in T3 before posting.",
+  "96603fa6e4a58e73": "Merge after run",
   "e3202f9db28aaf1c": [
     "Demandez à un administrateur de ",
     {
@@ -16509,12 +16634,54 @@
   ],
   "631ca7968ee42f73": "Si la connexion ne revient pas à T3 Code, collez l’URL de la dernière page localhost.",
   "90f46dbf8782cfde": "Se connecter",
+  "12c8f7f7f92f0f1c": "You can also set ASANA_ACCESS_TOKEN on the server or create a token in",
+  "f381fe03f3027475": "Asana Developer Console",
+  "24a389eb0d168ff1": "All Asana projects",
+  "3dbec66ca47d8908": "Due date",
+  "3d09a0b09a4f6800": "Recently updated",
+  "3ac8ed47fe50bd34": "Title",
+  "e1e6b41aa64fe80a": "By section",
+  "aad507377c5c848e": "By project",
+  "e6230e81ed6add5a": "Recently completed",
+  "9e23a61b8944e29c": "No matching Asana tasks",
+  "fb6cb5a31d6a5a0e": "No open tasks assigned to you",
+  "fce0d31626602a1e": "Try clearing your search or project filter.",
+  "3c314937520f1cfd": "Tasks assigned to you in Asana will appear here live.",
+  "92a109e51e23881d": {
+    "i": 1,
+    "v": "v"
+  },
+  "b2bac2d1f1de3f03": "staging",
+  "2c49261e277148bc": "master",
+  "20de0d77d0e53080": ["Run, post to Asana & merge to ", ["branch"]],
+  "8013e3e8033e01c1": ["Run, draft response & merge to ", ["branch"]],
+  "abe3c5d90ad3db35": "Run & post response to Asana",
+  "650b7b229fb4011e": "Run & draft Asana response",
+  "0ceb8382f7fa46db": ["Run & merge to ", ["branch"]],
+  "79b0864aa8274031": "Run",
+  "3efa98f0bdd85d51": "Target T3 project",
+  "727ca118d2b4c130": "Choose project",
+  "a8ec62c7f91fd4fb": "Model for quick run",
   "2c2103f711ffceb5": "Essayer la connexion dans votre navigateur",
   "f2400365e53495c3": "Autres moyens de connexion",
   "90ad13e5c4703e22": "Utilisez T3 desktop pour un retour automatique",
   "ee07cdc25d1562d0": "Mettre à jour Codex",
   "c4e68ca143d1cb28": "Changer de compte",
   "d356add77d113720": "Déconnecter",
+  "346bb9b9c8678e2f": "Stored securely on the server.",
+  "a887fd39ff6c3039": "Create one in Asana",
+  "6b1da89bf7daab6e": "Update",
+  "9614a786284dcea6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " → ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "ad6392ce4488c5dc": "Utiliser la CLI existante",
   "a7c971fa72a5be93": "Appareils T3 Connect",
   "9cadf972da80c2d7": ["Révoquer ", ["name"], " ?"],
@@ -18016,6 +18183,16 @@
   "fe36b9c792852ca1": "Où démarrent les nouveaux fils. Les projets et leur t3.json peuvent le remplacer.",
   "7e8a1d4610743a59": "Réinitialiser l’espace de travail par défaut à la valeur par défaut",
   "8a0d63098b57730b": "Espace de travail par défaut",
+  "8ac86508206d2170": "Workspace used to list tasks assigned to you.",
+  "621ef04640054998": "Default Asana workspace",
+  "9afc3f3e1bcc4e67": "Choose workspace",
+  "b3ea19d15e097df3": "Saved project mappings",
+  "d420ac7bd0608dc2": "Asana projects manually mapped to local T3 Code projects.",
+  "f04da6742f35eb16": ["Remove project mapping ", ["gid"]],
+  "20151dec58b57f15": "From environment",
+  "6e2442124edc231e": "Token rejected",
+  "353237adc7b8cf1a": "Connected to Asana for live assigned tasks and quick-run threads.",
+  "d0b74f14a38c94ad": "Connect with an Asana Personal Access Token to view assigned tasks and launch threads from the Asana tab.",
   "8c7ad7f810c97e18": "Indisponible",
   "8ee7d7ae0ae8d019": "Utilisé pour les nouveaux fils quand le fournisseur du modèle par défaut a épuisé son utilisation.",
   "63e5ae80405f2664": "Réinitialiser le modèle de secours à la valeur par défaut",
@@ -18167,6 +18344,17 @@
     " de ce projet prépare les fils en worktree avec ses propres commandes. Elles s’exécutent sur la machine de cet environnement avec vos autorisations, et uniquement telles qu’approuvées ici : une commande dont le texte change doit être approuvée de nouveau."
   ],
   "8e73b883d41d4102": "Désactivé",
+  "59ca7a77e416c6a7": "Extra instructions",
+  "03733e9411465eb5": "+ Add extra instructions",
+  "fabaad95b647ea7a": "Open in draft",
+  "05ea634b9f6b3518": "Could not post comment to Asana",
+  "6800b74f0c3684af": "The Asana request failed.",
+  "73ba210155f8a77e": "Comment posted to Asana",
+  "8d94455e66bad147": "Refresh task details",
+  "45ab491a47abb5f0": "Open task in Asana",
+  "30bbcea8713f5b8c": "Close task detail",
+  "e3888f83f590443e": "Write a comment to post directly to Asana...",
+  "496f4b9a48eba645": "Completed",
   "f6a91589456cca50": "Approuvée",
   "c92657bb7f2293ff": "Approbation requise",
   "f1e5c1be1ac92361": "Approuver",
@@ -20382,6 +20570,16 @@
   "2c7c50c2fa083703": "Supprimer les anciens journaux archivés",
   "9b4cb2120752a649": "Supprime les fichiers journaux archivés inactifs après ce nombre de jours. Les journaux actuels sont conservés.",
   "80d58a3fd4e4212a": "Projet",
+  "428488fe61eff31f": [
+    "Remember for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "933a44d7388fc79d": "Add a project in T3 Code first to launch threads from Asana tasks.",
+  "d1c751f4ebde4dc8": "Worktree",
+  "88516c68e8bb86e0": "Local",
   "de770505be25f1ff": "Dossier",
   "ada7b9a4d96959d2": "Fil",
   "3c0300c97b7abfeb": [
@@ -21324,6 +21522,10 @@
   "7044ba9a74911be1": "Vue d’ensemble du projet",
   "cb8537abe04821da": "nom icône emoji image extraction retirer supprimer",
   "6a8eb002d70c2a5f": "Modèle par défaut",
+  "50da26b0dd424d81": "Optional extra guidance for this run...",
+  "19591e084bdb3559": "Quick-run T3 thread",
+  "4209411fea1a3bbf": "Mapped project",
+  "c27cdd1852ae1dfc": "Auto-matched",
   "467875da50db85b7": "nouveau fil projet fournisseur effort de raisonnement",
   "7faaa0f1c83fec5b": "secours agent fournisseur plus de quota nouveaux fils",
   "6d8e3d01a4c7a48f": "nouveau fil mode d’exécution par défaut supervisé approbations acceptation auto des modifications accès complet",
@@ -21475,6 +21677,7 @@
   "28245cf117e2dba3": "Méthode de fusion par défaut",
   "05687ad16a38bd2d": "pull request fusion squash rebase dernière sélection",
   "8741aa00df2aae1a": "linear jira tickets gestionnaire équipe clé api connecter lier projet",
+  "a60fc7d58ebd5685": "asana tasks personal access token workspace project mapping",
   "c3b53d05717c10dd": "Gestion de versions",
   "21eb8942d936fa12": "Intervalle de git fetch",
   "ae890328c0aa7f00": "automatique branche distante actualisation arrière-plan identifiants clés de sécurité secondes désactivé",
@@ -21579,6 +21782,7 @@
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
   "18600b36873c0a35": "Accueil T3 Code",
+  "05ddc5dbd816df6a": "Asana tasks",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -23819,8 +24023,21 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
@@ -23844,11 +24061,21 @@
     " dans les réglages de Gestion de versions."
   ],
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Par défaut (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Par défaut",
   "9074ac3bf0bf490a": [
     "Cet identifiant n’est plus connecté, ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " utilise donc le compte par défaut."
   ],
   "4e1b110c75783939": "Supprimer le remplacement",
