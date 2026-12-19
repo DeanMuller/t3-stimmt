@@ -1,17 +1,25 @@
 import {
   DEFAULT_ASANA_QUICK_RUN_OPTIONS,
   matchAsanaTaskProject,
+  type AsanaMatchableThread,
   type AsanaMergeTarget,
   type AsanaQuickRunOptions,
+  type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { AsanaTaskSummary, ModelSelection, ProjectId } from "@t3tools/contracts";
+import type { AsanaTaskSummary, ModelSelection, ProjectId, ThreadId } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { BookmarkCheckIcon, MessageSquareTextIcon, PlayIcon, SquarePenIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  BookmarkCheckIcon,
+  CornerDownRightIcon,
+  MessageSquareTextIcon,
+  PlayIcon,
+  SquarePenIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -25,10 +33,13 @@ import {
   type AsanaQuickRunEnvMode,
 } from "./useAsanaQuickRun";
 
+type LaunchTargetMode = "continue" | "new";
+
 interface AsanaQuickRunCardProps {
   readonly task: AsanaTaskSummary;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
+  readonly matchedThread?: AsanaThreadMatch | null | undefined;
   readonly availableModels: ReadonlyArray<AsanaModelOption>;
   readonly resolveDefaultModelSelection: (
     project: EnvironmentProject | null,
@@ -37,16 +48,19 @@ interface AsanaQuickRunCardProps {
   readonly savingMapping: boolean;
   readonly compact?: boolean | undefined;
   readonly onSaveMapping?: (asanaProjectGid: string, projectId: ProjectId) => Promise<void>;
+  readonly onOpenThread?: (threadId: ThreadId) => Promise<void>;
   readonly onQuickRun: (input: {
-    readonly project: EnvironmentProject;
+    readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
     readonly modelSelection: ModelSelection | null;
+    readonly continueThread: AsanaMatchableThread | null;
   }) => Promise<boolean>;
   readonly onOpenInDraft: (input: {
-    readonly project: EnvironmentProject;
+    readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
+    readonly continueThread: AsanaMatchableThread | null;
   }) => Promise<void>;
 }
 
@@ -54,28 +68,38 @@ export function AsanaQuickRunCard({
   task,
   projects,
   projectMappings,
+  matchedThread = null,
   availableModels,
   resolveDefaultModelSelection,
   launching,
   savingMapping,
   compact = false,
   onSaveMapping,
+  onOpenThread,
   onQuickRun,
   onOpenInDraft,
 }: AsanaQuickRunCardProps) {
   const gt = useGT();
   const matched = matchAsanaTaskProject(task, projects, projectMappings);
+  const matchedThreadProject = matchedThread
+    ? (projects.find((candidate) => candidate.id === matchedThread.thread.projectId) ?? null)
+    : null;
+  const [targetModeOverride, setTargetModeOverride] = useState<LaunchTargetMode | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
   const [envMode, setEnvMode] = useState<AsanaQuickRunEnvMode>("worktree");
   const [modelKeyOverride, setModelKeyOverride] = useState<string | null>(null);
   const [options, setOptions] = useState<AsanaQuickRunOptions>(DEFAULT_ASANA_QUICK_RUN_OPTIONS);
   const [showExtraInstructions, setShowExtraInstructions] = useState(false);
 
+  const continuingExisting =
+    matchedThread !== null && (targetModeOverride ?? "continue") === "continue";
+
   const effectiveProject =
     (selectedProjectId !== null
       ? projects.find((candidate) => candidate.id === selectedProjectId)
       : undefined) ??
     matched?.project ??
+    matchedThreadProject ??
     projects[0] ??
     null;
 
@@ -95,6 +119,7 @@ export function AsanaQuickRunCard({
     ? projectMappings[primaryAsanaProject.gid]
     : undefined;
   const canSaveMapping =
+    !continuingExisting &&
     onSaveMapping !== undefined &&
     primaryAsanaProject !== null &&
     effectiveProject !== null &&
@@ -127,6 +152,24 @@ export function AsanaQuickRunCard({
         : options.mergeTarget === "master"
           ? gt`master`
           : null;
+    if (continuingExisting) {
+      if (options.postAsanaResponse && mergeLabel) {
+        return gt`Continue, post to Asana & merge to ${{ branch: mergeLabel }}`;
+      }
+      if (options.writeAsanaResponse && mergeLabel) {
+        return gt`Continue, draft response & merge to ${{ branch: mergeLabel }}`;
+      }
+      if (options.postAsanaResponse) {
+        return gt`Continue & post response to Asana`;
+      }
+      if (options.writeAsanaResponse) {
+        return gt`Continue & draft Asana response`;
+      }
+      if (mergeLabel) {
+        return gt`Continue & merge to ${{ branch: mergeLabel }}`;
+      }
+      return gt`Continue thread`;
+    }
     if (options.postAsanaResponse && mergeLabel) {
       return gt`Run, post to Asana & merge to ${{ branch: mergeLabel }}`;
     }
@@ -148,6 +191,7 @@ export function AsanaQuickRunCard({
   const writeCheckboxId = `asana-write-${compact ? "compact" : "detail"}-${task.gid}`;
   const postCheckboxId = `asana-post-${compact ? "compact" : "detail"}-${task.gid}`;
   const extraInputId = `asana-extra-${compact ? "compact" : "detail"}-${task.gid}`;
+  const canLaunch = continuingExisting || effectiveProject !== null;
 
   return (
     <div
@@ -159,110 +203,177 @@ export function AsanaQuickRunCard({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <PlayIcon aria-hidden className="size-3.5 text-muted-foreground" />
+          {continuingExisting ? (
+            <CornerDownRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+          ) : (
+            <PlayIcon aria-hidden className="size-3.5 text-muted-foreground" />
+          )}
           <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            <T>Quick-run T3 thread</T>
+            {continuingExisting ? <T>Continue T3 thread</T> : <T>Quick-run T3 thread</T>}
           </h3>
         </div>
-        {matched && effectiveProject?.id === matched.project.id ? (
+        {!continuingExisting && matched && effectiveProject?.id === matched.project.id ? (
           <Badge variant="secondary" size="sm">
             {matched.source === "mapped" ? <T>Mapped project</T> : <T>Auto-matched</T>}
           </Badge>
         ) : null}
       </div>
 
-      <div className="grid gap-2.5">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              <T>Project</T>
-            </span>
-            {canSaveMapping ? (
+      {matchedThread !== null ? (
+        <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge
+                  variant={
+                    matchedThread.thread.running
+                      ? "info"
+                      : matchedThread.thread.settled
+                        ? "outline"
+                        : "secondary"
+                  }
+                  size="sm"
+                >
+                  {matchedThread.thread.running ? (
+                    <T>Running</T>
+                  ) : matchedThread.thread.settled ? (
+                    <T>Settled</T>
+                  ) : (
+                    <T>Active</T>
+                  )}
+                </Badge>
+                {matchedThreadProject ? (
+                  <span className="truncate text-xs text-muted-foreground">
+                    {matchedThreadProject.title}
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-1 truncate text-xs font-medium text-foreground">
+                {matchedThread.thread.title}
+              </p>
+            </div>
+            {onOpenThread ? (
               <Button
                 size="xs"
                 variant="ghost-muted"
-                disabled={savingMapping}
-                onClick={() => void onSaveMapping(primaryAsanaProject.gid, effectiveProject.id)}
+                onClick={() => void onOpenThread(matchedThread.thread.id)}
               >
-                <BookmarkCheckIcon className="size-3" />
-                <T>
-                  Remember for <Var>{primaryAsanaProject.name}</Var>
-                </T>
+                <T>Open</T>
+                <ArrowUpRightIcon className="size-3" />
               </Button>
             ) : null}
           </div>
-          {projects.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              <T>Add a project in T3 Code first to launch threads from Asana tasks.</T>
-            </p>
-          ) : (
-            <Select
-              value={effectiveProject?.id ?? ""}
-              onValueChange={(value) => {
-                if (value) setSelectedProjectId(value as ProjectId);
-              }}
-            >
-              <SelectTrigger aria-label={gt`Target T3 project`} size="sm" className="w-full">
-                <SelectValue>{effectiveProject?.title ?? gt`Choose project`}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {projects.map((project) => (
-                  <SelectItem key={project.id} value={project.id}>
-                    {project.title}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          )}
+          <ToggleGroup
+            value={[continuingExisting ? "continue" : "new"]}
+            onValueChange={(next) => {
+              const picked = next[0];
+              if (picked === "continue" || picked === "new") setTargetModeOverride(picked);
+            }}
+          >
+            <ToggleGroupItem value="continue">
+              <T>Continue existing</T>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="new">
+              <T>Start new thread</T>
+            </ToggleGroupItem>
+          </ToggleGroup>
         </div>
+      ) : null}
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      {!continuingExisting ? (
+        <div className="grid gap-2.5">
           <div className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-muted-foreground">
-              <T>Workspace</T>
-            </span>
-            <ToggleGroup
-              value={[envMode]}
-              onValueChange={(next) => {
-                const picked = next[0];
-                if (picked === "worktree" || picked === "local") setEnvMode(picked);
-              }}
-            >
-              <ToggleGroupItem value="worktree">
-                <T>Worktree</T>
-              </ToggleGroupItem>
-              <ToggleGroupItem value="local">
-                <T>Local</T>
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </div>
-
-          {availableModels.length > 0 ? (
-            <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-muted-foreground">
-                <T>Model</T>
+                <T>Project</T>
               </span>
+              {canSaveMapping ? (
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  disabled={savingMapping}
+                  onClick={() => void onSaveMapping(primaryAsanaProject.gid, effectiveProject.id)}
+                >
+                  <BookmarkCheckIcon className="size-3" />
+                  <T>
+                    Remember for <Var>{primaryAsanaProject.name}</Var>
+                  </T>
+                </Button>
+              ) : null}
+            </div>
+            {projects.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                <T>Add a project in T3 Code first to launch threads from Asana tasks.</T>
+              </p>
+            ) : (
               <Select
-                value={selectedModelOption?.key ?? ""}
+                value={effectiveProject?.id ?? ""}
                 onValueChange={(value) => {
-                  if (value) setModelKeyOverride(value);
+                  if (value) setSelectedProjectId(value as ProjectId);
                 }}
               >
-                <SelectTrigger aria-label={gt`Model for quick run`} size="sm" className="w-full">
-                  <SelectValue>{selectedModelOption?.label ?? gt`Default model`}</SelectValue>
+                <SelectTrigger aria-label={gt`Target T3 project`} size="sm" className="w-full">
+                  <SelectValue>{effectiveProject?.title ?? gt`Choose project`}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  {availableModels.map((option) => (
-                    <SelectItem key={option.key} value={option.key}>
-                      {option.label}
+                  {projects.map((project) => (
+                    <SelectItem key={project.id} value={project.id}>
+                      {project.title}
                     </SelectItem>
                   ))}
                 </SelectPopup>
               </Select>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">
+                <T>Workspace</T>
+              </span>
+              <ToggleGroup
+                value={[envMode]}
+                onValueChange={(next) => {
+                  const picked = next[0];
+                  if (picked === "worktree" || picked === "local") setEnvMode(picked);
+                }}
+              >
+                <ToggleGroupItem value="worktree">
+                  <T>Worktree</T>
+                </ToggleGroupItem>
+                <ToggleGroupItem value="local">
+                  <T>Local</T>
+                </ToggleGroupItem>
+              </ToggleGroup>
             </div>
-          ) : null}
+
+            {availableModels.length > 0 ? (
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-muted-foreground">
+                  <T>Model</T>
+                </span>
+                <Select
+                  value={selectedModelOption?.key ?? ""}
+                  onValueChange={(value) => {
+                    if (value) setModelKeyOverride(value);
+                  }}
+                >
+                  <SelectTrigger aria-label={gt`Model for quick run`} size="sm" className="w-full">
+                    <SelectValue>{selectedModelOption?.label ?? gt`Default model`}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {availableModels.map((option) => (
+                      <SelectItem key={option.key} value={option.key}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+            ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       <div className="flex flex-col gap-2.5 rounded-md border border-border/70 bg-background/60 p-2.5">
         <div className="flex flex-col gap-2">
@@ -360,31 +471,39 @@ export function AsanaQuickRunCard({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
-          disabled={effectiveProject === null || launching}
+          disabled={!canLaunch || launching}
           onClick={() => {
-            if (!effectiveProject) return;
+            if (!canLaunch) return;
             void onQuickRun({
               project: effectiveProject,
               options,
               envMode,
-              modelSelection: selectedModelOption?.selection ?? defaultSelection,
+              modelSelection: continuingExisting
+                ? null
+                : (selectedModelOption?.selection ?? defaultSelection),
+              continueThread: continuingExisting && matchedThread ? matchedThread.thread : null,
             });
           }}
         >
-          <PlayIcon className="size-3.5" />
+          {continuingExisting ? (
+            <CornerDownRightIcon className="size-3.5" />
+          ) : (
+            <PlayIcon className="size-3.5" />
+          )}
           <span>{launching ? gt`Starting…` : runLabel}</span>
         </Button>
 
         <Button
           size="sm"
           variant="outline"
-          disabled={effectiveProject === null || launching}
+          disabled={!canLaunch || launching}
           onClick={() => {
-            if (!effectiveProject) return;
+            if (!canLaunch) return;
             void onOpenInDraft({
               project: effectiveProject,
               options,
               envMode,
+              continueThread: continuingExisting && matchedThread ? matchedThread.thread : null,
             });
           }}
         >

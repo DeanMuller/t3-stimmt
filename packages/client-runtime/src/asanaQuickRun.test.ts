@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProjectId, type AsanaTaskSummary } from "@t3tools/contracts";
+import { ProjectId, ThreadId, type AsanaTaskSummary } from "@t3tools/contracts";
 
 import {
   asanaTaskDisplayKey,
   asanaTaskDisplayTitle,
   asanaThreadTitle,
   buildAsanaQuickRunPrompt,
+  findMatchingAsanaThread,
   matchAsanaTaskProject,
+  threadTitleMatchesFingerprint,
 } from "./asanaQuickRun.ts";
 
 const sampleTask: AsanaTaskSummary = {
@@ -104,5 +106,89 @@ describe("asanaQuickRun", () => {
     );
     expect(postAndMaster).toContain("merge them into `master`");
     expect(postAndMaster).toContain("Keep PR small.");
+
+    const continuation = buildAsanaQuickRunPrompt({
+      task: sampleTask,
+      options: {
+        writeAsanaResponse: false,
+        postAsanaResponse: false,
+        mergeTarget: "none",
+      },
+      continuingThread: true,
+    });
+    expect(continuation).toContain("Continue working on the following Asana task assigned to me:");
+    expect(continuation).toContain("Continue from the existing work in this thread");
+  });
+
+  it("matches running and settled threads by fingerprint ID with exact token boundaries", () => {
+    expect(asanaTaskDisplayKey({ customId: null, name: "OTTOSIMON-B58: Fix feed" })).toBe(
+      "OTTOSIMON-B58",
+    );
+    expect(threadTitleMatchesFingerprint("MI-567: samenvatting winkelwagen", "MI-567")).toBe(
+      "prefix",
+    );
+    expect(threadTitleMatchesFingerprint("MI-5670: unrelated task", "MI-567")).toBeNull();
+    expect(threadTitleMatchesFingerprint("XMI-567: unrelated task", "MI-567")).toBeNull();
+
+    const p1 = ProjectId.make("p-123");
+    const settledMatch = findMatchingAsanaThread({
+      task: { customId: null, name: "MI-567: samenvatting winkelwagen" },
+      threads: [
+        {
+          id: ThreadId.make("t-archived"),
+          projectId: p1,
+          title: "MI-567: archived old run",
+          updatedAt: "2026-12-19T12:00:00.000Z",
+          archivedAt: "2026-12-19T13:00:00.000Z",
+          settled: true,
+          running: false,
+        },
+        {
+          id: ThreadId.make("t-settled"),
+          projectId: p1,
+          title: "MI-567: samenvatting winkelwagen",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+          archivedAt: null,
+          settled: true,
+          running: false,
+        },
+        {
+          id: ThreadId.make("t-other"),
+          projectId: p1,
+          title: "MI-5670: different task",
+          updatedAt: "2026-12-19T15:00:00.000Z",
+          archivedAt: null,
+          settled: false,
+          running: true,
+        },
+      ],
+    });
+    expect(settledMatch?.thread.id).toBe("t-settled");
+    expect(settledMatch?.fingerprintId).toBe("MI-567");
+
+    const runningWins = findMatchingAsanaThread({
+      task: { customId: null, name: "MI-567: samenvatting winkelwagen" },
+      threads: [
+        {
+          id: ThreadId.make("t-settled"),
+          projectId: p1,
+          title: "MI-567: earlier settled",
+          updatedAt: "2026-12-19T15:00:00.000Z",
+          archivedAt: null,
+          settled: true,
+          running: false,
+        },
+        {
+          id: ThreadId.make("t-running"),
+          projectId: p1,
+          title: "MI-567: active run",
+          updatedAt: "2026-12-19T10:00:00.000Z",
+          archivedAt: null,
+          settled: false,
+          running: true,
+        },
+      ],
+    });
+    expect(runningWins?.thread.id).toBe("t-running");
   });
 });

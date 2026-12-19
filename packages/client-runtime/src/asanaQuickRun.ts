@@ -3,6 +3,7 @@ import type {
   AsanaTaskDetail,
   AsanaTaskSummary,
   ProjectId,
+  ThreadId,
 } from "@t3tools/contracts";
 
 export type AsanaMergeTarget = "none" | "staging" | "master";
@@ -35,15 +36,98 @@ export interface AsanaProjectMatch<P extends AsanaMatchableProject = AsanaMatcha
   readonly asanaProject: AsanaProjectRef | null;
 }
 
-const TASK_KEY_PATTERN = /^([A-Z]{2,10}-\d+)\b/;
+export interface AsanaMatchableThread {
+  readonly id: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly updatedAt: string;
+  readonly archivedAt: string | null;
+  readonly settled: boolean;
+  readonly running: boolean;
+  readonly branch?: string | null | undefined;
+}
+
+export interface AsanaThreadMatch<T extends AsanaMatchableThread = AsanaMatchableThread> {
+  readonly thread: T;
+  readonly fingerprintId: string;
+  readonly matchKind: "prefix" | "contains";
+}
+
+// Matches Stimmt / Asana task fingerprint prefixes like MI-567, GW-1274, SD-12029, OTTOSIMON-B58.
+const TASK_KEY_PATTERN = /^([A-Z][A-Z0-9]{1,15}-[A-Z0-9]*\d+)\b/i;
 
 export function asanaTaskDisplayKey(
   task: Pick<AsanaTaskSummary, "customId" | "name">,
 ): string | null {
   const custom = task.customId?.trim();
-  if (custom) return custom;
+  if (custom) return custom.toUpperCase();
   const match = TASK_KEY_PATTERN.exec(task.name.trim());
-  return match?.[1] ?? null;
+  return match?.[1] ? match[1].toUpperCase() : null;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function threadTitleMatchesFingerprint(
+  title: string,
+  fingerprintId: string,
+): "prefix" | "contains" | null {
+  const trimmedTitle = title.trim();
+  const key = fingerprintId.trim();
+  if (!trimmedTitle || !key) return null;
+  const escaped = escapeRegExp(key);
+  const prefixPattern = new RegExp(`^${escaped}(?:$|[^A-Z0-9])`, "i");
+  if (prefixPattern.test(trimmedTitle)) return "prefix";
+  const tokenPattern = new RegExp(`(?:^|[^A-Z0-9])${escaped}(?:$|[^A-Z0-9])`, "i");
+  return tokenPattern.test(trimmedTitle) ? "contains" : null;
+}
+
+/**
+ * Finds the best existing non-archived thread whose title carries the Asana task's fingerprint ID.
+ * Prefers prefix matches over mid-title matches, active/running threads over settled ones,
+ * and most recently updated threads on ties.
+ */
+export function findMatchingAsanaThread<T extends AsanaMatchableThread>(input: {
+  readonly task: Pick<AsanaTaskSummary, "customId" | "name">;
+  readonly threads: ReadonlyArray<T>;
+  readonly preferredProjectId?: ProjectId | null | undefined;
+}): AsanaThreadMatch<T> | null {
+  const fingerprintId = asanaTaskDisplayKey(input.task);
+  if (!fingerprintId) return null;
+
+  let best: {
+    readonly thread: T;
+    readonly matchKind: "prefix" | "contains";
+    readonly score: number;
+  } | null = null;
+
+  for (const thread of input.threads) {
+    if (thread.archivedAt !== null) continue;
+    const matchKind = threadTitleMatchesFingerprint(thread.title, fingerprintId);
+    if (matchKind === null) continue;
+
+    let score = 0;
+    if (matchKind === "prefix") score += 100;
+    if (thread.running) {
+      score += 40;
+    } else if (!thread.settled) {
+      score += 20;
+    }
+    if (input.preferredProjectId && thread.projectId === input.preferredProjectId) {
+      score += 10;
+    }
+
+    if (
+      best === null ||
+      score > best.score ||
+      (score === best.score && thread.updatedAt.localeCompare(best.thread.updatedAt) > 0)
+    ) {
+      best = { thread, matchKind, score };
+    }
+  }
+
+  return best === null ? null : { thread: best.thread, fingerprintId, matchKind: best.matchKind };
 }
 
 /** Task title without a leading `<KEY>:` prefix when that key is shown beside it. */
@@ -178,11 +262,14 @@ export function buildAsanaQuickRunPrompt(input: {
   readonly task: AsanaTaskSummary;
   readonly detail?: AsanaTaskDetail | null | undefined;
   readonly options: AsanaQuickRunOptions;
+  readonly continuingThread?: boolean | undefined;
 }): string {
   const task = input.detail?.task ?? input.task;
   const displayKey = asanaTaskDisplayKey(task);
   const lines: Array<string> = [
-    `Work on the following Asana task assigned to me:`,
+    input.continuingThread
+      ? `Continue working on the following Asana task assigned to me:`
+      : `Work on the following Asana task assigned to me:`,
     ``,
     `Title: ${task.name}`,
     ...(displayKey ? [`Task ID: ${displayKey}`] : []),
@@ -233,7 +320,9 @@ export function buildAsanaQuickRunPrompt(input: {
   lines.push(
     ``,
     `Instructions:`,
-    `- Investigate the task thoroughly in this repository, implement the needed fix or feature cleanly, and verify your changes.`,
+    input.continuingThread
+      ? `- Continue from the existing work in this thread using the latest Asana task details above, complete or update the implementation cleanly, and verify your changes.`
+      : `- Investigate the task thoroughly in this repository, implement the needed fix or feature cleanly, and verify your changes.`,
   );
 
   if (input.options.writeAsanaResponse || input.options.postAsanaResponse) {

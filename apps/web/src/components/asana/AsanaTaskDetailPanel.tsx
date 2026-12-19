@@ -2,16 +2,21 @@ import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import {
   asanaTaskDisplayKey,
   asanaTaskDisplayTitle,
+  findMatchingAsanaThread,
+  type AsanaMatchableThread,
   type AsanaQuickRunOptions,
+  type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type {
-  AsanaTaskDetail,
-  AsanaTaskSummary,
-  EnvironmentId,
-  ModelSelection,
-  ProjectId,
+import {
+  isListedThreadLineage,
+  type AsanaTaskDetail,
+  type AsanaTaskSummary,
+  type EnvironmentId,
+  type ModelSelection,
+  type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
@@ -26,6 +31,7 @@ import {
 import { useState } from "react";
 
 import { asanaEnvironment } from "../../state/asana";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RelativeTime } from "../RelativeTime";
@@ -37,13 +43,19 @@ import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
-import type { AsanaModelOption, AsanaQuickRunEnvMode } from "./useAsanaQuickRun";
+import {
+  ASANA_OLDER_SETTLED_SEARCH_CUTOFF,
+  toAsanaMatchableThreadFromWire,
+  type AsanaModelOption,
+  type AsanaQuickRunEnvMode,
+} from "./useAsanaQuickRun";
 
 interface AsanaTaskDetailPanelProps {
   readonly environmentId: EnvironmentId;
   readonly task: AsanaTaskSummary;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
+  readonly matchedThread: AsanaThreadMatch | null;
   readonly availableModels: ReadonlyArray<AsanaModelOption>;
   readonly resolveDefaultModelSelection: (
     project: EnvironmentProject | null,
@@ -52,20 +64,23 @@ interface AsanaTaskDetailPanelProps {
   readonly savingMapping: boolean;
   readonly onClose: () => void;
   readonly onSaveMapping: (asanaProjectGid: string, projectId: ProjectId) => Promise<void>;
+  readonly onOpenThread: (threadId: ThreadId) => Promise<void>;
   readonly onQuickRun: (input: {
     readonly task: AsanaTaskSummary;
     readonly detail: AsanaTaskDetail | null;
-    readonly project: EnvironmentProject;
+    readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
     readonly modelSelection: ModelSelection | null;
+    readonly continueThread: AsanaMatchableThread | null;
   }) => Promise<boolean>;
   readonly onOpenInDraft: (input: {
     readonly task: AsanaTaskSummary;
     readonly detail: AsanaTaskDetail | null;
-    readonly project: EnvironmentProject;
+    readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
+    readonly continueThread: AsanaMatchableThread | null;
   }) => Promise<void>;
 }
 
@@ -74,12 +89,14 @@ export function AsanaTaskDetailPanel({
   task,
   projects,
   projectMappings,
+  matchedThread,
   availableModels,
   resolveDefaultModelSelection,
   launching,
   savingMapping,
   onClose,
   onSaveMapping,
+  onOpenThread,
   onQuickRun,
   onOpenInDraft,
 }: AsanaTaskDetailPanelProps) {
@@ -90,14 +107,40 @@ export function AsanaTaskDetailPanel({
       input: { taskGid: task.gid },
     }),
   );
-  const postComment = useAtomCommand(asanaEnvironment.postComment, { reportFailure: false });
-  const [commentDraft, setCommentDraft] = useState("");
-  const [postingComment, setPostingComment] = useState(false);
-
   const detail = detailQuery.data;
   const activeTask = detail?.task ?? task;
   const displayKey = asanaTaskDisplayKey(activeTask);
   const displayTitle = asanaTaskDisplayTitle(activeTask);
+
+  // Also check older settled threads on the server when no loaded shell matched this fingerprint ID.
+  const olderSettledQuery = useEnvironmentQuery(
+    matchedThread === null && displayKey !== null && displayKey.length >= 2
+      ? orchestrationEnvironment.threadSearch({
+          environmentId,
+          input: {
+            query: displayKey,
+            titlesOnly: true,
+            olderSettledBefore: ASANA_OLDER_SETTLED_SEARCH_CUTOFF,
+            limit: 20,
+          },
+        })
+      : null,
+  );
+
+  const olderMatchedThread =
+    matchedThread !== null
+      ? null
+      : findMatchingAsanaThread({
+          task: activeTask,
+          threads: (olderSettledQuery.data?.threads ?? [])
+            .filter((thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage))
+            .map(toAsanaMatchableThreadFromWire),
+        });
+  const effectiveMatchedThread = matchedThread ?? olderMatchedThread;
+
+  const postComment = useAtomCommand(asanaEnvironment.postComment, { reportFailure: false });
+  const [commentDraft, setCommentDraft] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
 
   const submitComment = async () => {
     const text = commentDraft.trim();
@@ -202,11 +245,13 @@ export function AsanaTaskDetailPanel({
             task={activeTask}
             projects={projects}
             projectMappings={projectMappings}
+            matchedThread={effectiveMatchedThread}
             availableModels={availableModels}
             resolveDefaultModelSelection={resolveDefaultModelSelection}
             launching={launching}
             savingMapping={savingMapping}
             onSaveMapping={onSaveMapping}
+            onOpenThread={onOpenThread}
             onQuickRun={(runInput) => onQuickRun({ task: activeTask, detail, ...runInput })}
             onOpenInDraft={(draftInput) =>
               onOpenInDraft({ task: activeTask, detail, ...draftInput })

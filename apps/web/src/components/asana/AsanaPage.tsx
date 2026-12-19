@@ -1,6 +1,15 @@
+import {
+  findMatchingAsanaThread,
+  matchAsanaTaskProject,
+} from "@t3tools/client-runtime/asana-quick-run";
 import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { AsanaTaskSummary, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  type AsanaTaskSummary,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon, SearchIcon, SettingsIcon } from "lucide-react";
@@ -11,7 +20,7 @@ import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { asanaEnvironment } from "~/state/asana";
-import { useProjects } from "~/state/entities";
+import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -43,7 +52,7 @@ import { toastManager } from "../ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { AsanaTaskDetailPanel } from "./AsanaTaskDetailPanel";
 import { AsanaTaskRow } from "./AsanaTaskRow";
-import { useAsanaQuickRun } from "./useAsanaQuickRun";
+import { toAsanaMatchableThread, useAsanaQuickRun } from "./useAsanaQuickRun";
 
 const ASANA_PAT_HELP_URL = "https://app.asana.com/0/my-apps";
 const LIVE_POLL_INTERVAL_MS = 60_000;
@@ -117,6 +126,7 @@ export function AsanaPage() {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const allProjects = useProjects();
+  const allThreadShells = useQuietThreadShells();
 
   const [selectedEnvironmentOverride, setSelectedEnvironmentOverride] =
     useState<EnvironmentId | null>(null);
@@ -186,7 +196,24 @@ export function AsanaPage() {
   const environmentProjects = allProjects.filter(
     (project) => project.environmentId === environmentId && project.isScratch !== true,
   );
+  const environmentThreads = allThreadShells
+    .filter(
+      (thread) =>
+        thread.environmentId === environmentId &&
+        thread.archivedAt === null &&
+        isListedThreadLineage(thread.lineage),
+    )
+    .map(toAsanaMatchableThread);
   const projectMappings = connection?.projectMappings ?? {};
+
+  const matchedThreadForTask = (task: AsanaTaskSummary) => {
+    const matchedProject = matchAsanaTaskProject(task, environmentProjects, projectMappings);
+    return findMatchingAsanaThread({
+      task,
+      threads: environmentThreads,
+      preferredProjectId: matchedProject?.project.id,
+    });
+  };
 
   const asanaProjectOptions = (() => {
     const map = new Map<string, string>();
@@ -681,6 +708,7 @@ export function AsanaPage() {
                                   selected={selectedTask?.gid === task.gid}
                                   projects={environmentProjects}
                                   projectMappings={projectMappings}
+                                  matchedThread={matchedThreadForTask(task)}
                                   availableModels={quickRun.availableModels}
                                   resolveDefaultModelSelection={
                                     quickRun.resolveDefaultModelSelection
@@ -691,6 +719,7 @@ export function AsanaPage() {
                                     setSelectedTaskGid((current) => (current === gid ? null : gid))
                                   }
                                   onSaveMapping={handleSaveMapping}
+                                  onOpenThread={quickRun.openExistingThread}
                                   onQuickRun={quickRun.quickRun}
                                   onOpenInDraft={quickRun.openInDraft}
                                 />
@@ -714,12 +743,14 @@ export function AsanaPage() {
             task={selectedTask}
             projects={environmentProjects}
             projectMappings={projectMappings}
+            matchedThread={matchedThreadForTask(selectedTask)}
             availableModels={quickRun.availableModels}
             resolveDefaultModelSelection={quickRun.resolveDefaultModelSelection}
             launching={quickRun.launchingTaskGid === selectedTask.gid}
             savingMapping={savingMapping}
             onClose={() => setSelectedTaskGid(null)}
             onSaveMapping={handleSaveMapping}
+            onOpenThread={quickRun.openExistingThread}
             onQuickRun={quickRun.quickRun}
             onOpenInDraft={quickRun.openInDraft}
           />

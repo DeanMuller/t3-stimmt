@@ -3,18 +3,22 @@ import {
   asanaTaskDisplayTitle,
   DEFAULT_ASANA_QUICK_RUN_OPTIONS,
   matchAsanaTaskProject,
+  type AsanaMatchableThread,
   type AsanaQuickRunOptions,
+  type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { AsanaTaskSummary, ModelSelection, ProjectId } from "@t3tools/contracts";
+import type { AsanaTaskSummary, ModelSelection, ProjectId, ThreadId } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
   CalendarIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
   CircleIcon,
+  CornerDownRightIcon,
   FolderGit2Icon,
   ListChecksIcon,
+  MessageSquareIcon,
   PlayIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -38,6 +42,7 @@ interface AsanaTaskRowProps {
   readonly selected: boolean;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
+  readonly matchedThread: AsanaThreadMatch | null;
   readonly availableModels: ReadonlyArray<AsanaModelOption>;
   readonly resolveDefaultModelSelection: (
     project: EnvironmentProject | null,
@@ -46,18 +51,21 @@ interface AsanaTaskRowProps {
   readonly savingMapping: boolean;
   readonly onSelect: (taskGid: string) => void;
   readonly onSaveMapping: (asanaProjectGid: string, projectId: ProjectId) => Promise<void>;
+  readonly onOpenThread: (threadId: ThreadId) => Promise<void>;
   readonly onQuickRun: (input: {
     readonly task: AsanaTaskSummary;
-    readonly project: EnvironmentProject;
+    readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
     readonly modelSelection: ModelSelection | null;
+    readonly continueThread?: AsanaMatchableThread | null | undefined;
   }) => Promise<boolean>;
   readonly onOpenInDraft: (input: {
     readonly task: AsanaTaskSummary;
-    readonly project: EnvironmentProject;
+    readonly project: EnvironmentProject | null;
     readonly options: AsanaQuickRunOptions;
     readonly envMode: AsanaQuickRunEnvMode;
+    readonly continueThread?: AsanaMatchableThread | null | undefined;
   }) => Promise<void>;
 }
 
@@ -67,12 +75,14 @@ export function AsanaTaskRow({
   selected,
   projects,
   projectMappings,
+  matchedThread,
   availableModels,
   resolveDefaultModelSelection,
   launching,
   savingMapping,
   onSelect,
   onSaveMapping,
+  onOpenThread,
   onQuickRun,
   onOpenInDraft,
 }: AsanaTaskRowProps) {
@@ -81,21 +91,37 @@ export function AsanaTaskRow({
 
   const displayKey = asanaTaskDisplayKey(task);
   const displayTitle = asanaTaskDisplayTitle(task);
-  const matched = matchAsanaTaskProject(task, projects, projectMappings);
+  const matchedProject = matchAsanaTaskProject(task, projects, projectMappings);
+  const matchedThreadProject = matchedThread
+    ? (projects.find((candidate) => candidate.id === matchedThread.thread.projectId) ?? null)
+    : null;
+  const resolvedProject = matchedProject?.project ?? matchedThreadProject;
   const primaryProject = task.projects[0] ?? null;
   const primarySection = task.memberships[0]?.section?.name ?? null;
 
   const handleInstantRun = () => {
-    if (!matched) {
+    if (matchedThread !== null) {
+      void onQuickRun({
+        task,
+        project: resolvedProject,
+        options: DEFAULT_ASANA_QUICK_RUN_OPTIONS,
+        envMode: "worktree",
+        modelSelection: null,
+        continueThread: matchedThread.thread,
+      });
+      return;
+    }
+    if (!resolvedProject) {
       setPopoverOpen(true);
       return;
     }
+    // Leave continueThread undefined so quickRun also checks older settled threads on the server.
     void onQuickRun({
       task,
-      project: matched.project,
+      project: resolvedProject,
       options: DEFAULT_ASANA_QUICK_RUN_OPTIONS,
       envMode: "worktree",
-      modelSelection: resolveDefaultModelSelection(matched.project),
+      modelSelection: resolveDefaultModelSelection(resolvedProject),
     });
   };
 
@@ -146,10 +172,31 @@ export function AsanaTaskRow({
                 {task.dueOn}
               </Badge>
             ) : null}
-            {matched ? (
+            {resolvedProject ? (
               <Badge variant="outline" size="sm">
                 <FolderGit2Icon aria-hidden className="size-3" />
-                {matched.project.title}
+                {resolvedProject.title}
+              </Badge>
+            ) : null}
+            {matchedThread !== null ? (
+              <Badge
+                variant={
+                  matchedThread.thread.running
+                    ? "info"
+                    : matchedThread.thread.settled
+                      ? "outline"
+                      : "secondary"
+                }
+                size="sm"
+              >
+                <MessageSquareIcon aria-hidden className="size-3" />
+                {matchedThread.thread.running ? (
+                  <T>Running</T>
+                ) : matchedThread.thread.settled ? (
+                  <T>Settled thread</T>
+                ) : (
+                  <T>Active thread</T>
+                )}
               </Badge>
             ) : null}
             {task.numSubtasks > 0 ? (
@@ -168,12 +215,25 @@ export function AsanaTaskRow({
         <Button
           size="xs"
           variant="outline"
-          disabled={launching || projects.length === 0}
-          aria-label={gt`Quick run ${{ title: task.name }}`}
+          disabled={launching || (matchedThread === null && projects.length === 0)}
+          aria-label={
+            matchedThread
+              ? gt`Continue thread ${{ title: matchedThread.thread.title }}`
+              : gt`Quick run ${{ title: task.name }}`
+          }
           onClick={handleInstantRun}
         >
-          <PlayIcon className="size-3" />
-          <T>Run</T>
+          {matchedThread ? (
+            <>
+              <CornerDownRightIcon className="size-3" />
+              <T>Continue</T>
+            </>
+          ) : (
+            <>
+              <PlayIcon className="size-3" />
+              <T>Run</T>
+            </>
+          )}
         </Button>
 
         <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
@@ -182,7 +242,7 @@ export function AsanaTaskRow({
               <Button
                 size="icon-xs"
                 variant="outline"
-                disabled={projects.length === 0}
+                disabled={matchedThread === null && projects.length === 0}
                 aria-label={gt`Quick run options for ${{ title: task.name }}`}
               />
             }
@@ -195,11 +255,16 @@ export function AsanaTaskRow({
               task={task}
               projects={projects}
               projectMappings={projectMappings}
+              matchedThread={matchedThread}
               availableModels={availableModels}
               resolveDefaultModelSelection={resolveDefaultModelSelection}
               launching={launching}
               savingMapping={savingMapping}
               onSaveMapping={onSaveMapping}
+              onOpenThread={async (threadId) => {
+                setPopoverOpen(false);
+                await onOpenThread(threadId);
+              }}
               onQuickRun={async (runInput) => {
                 const ok = await onQuickRun({ task, ...runInput });
                 if (ok) setPopoverOpen(false);
