@@ -60,6 +60,27 @@ describe("DesktopUpdates", () => {
     }),
   );
 
+  it.effect("offers a manual DMG on ad hoc Stimmt builds without starting a native install", () => {
+    const harness = makeHarness({ packageType: "stimmt-dmg" });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.isFalse(yield* Ref.get((yield* DesktopState.DesktopState).canInstallUpdates));
+        assert.isTrue((yield* updates.check("menu")).checked);
+        const offer = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "1.2.4" }),
+        );
+        assert.equal(offer.status, "manual");
+        assert.equal((yield* encodeUpdateState(offer)).manualInstaller, "stimmt-dmg");
+        assert.isFalse((yield* updates.download).accepted);
+        assert.isFalse((yield* updates.install).accepted);
+        assert.equal(harness.downloadCount(), 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("checks an extracted AppImage without allowing a local or remote install", () => {
     const harness = makeHarness({
       platform: "linux",

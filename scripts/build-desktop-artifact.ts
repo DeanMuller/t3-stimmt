@@ -2983,6 +2983,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      ...(stimmt && !signed
+        ? [{ from: "apps/desktop/prod-resources/package-type", to: "package-type" }]
+        : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
@@ -4157,6 +4160,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
 
   const stimmt = yield* isStimmtMacBuild(options.platform);
+  if (stimmt && !options.signed) {
+    yield* fs.writeFileString(path.join(stageProdResourcesDir, "package-type"), "stimmt-dmg");
+  }
   // The upstream passkey profile is bound to the upstream app ID and signing team.
   const configuredMacPasskeySigning =
     options.platform === "mac" && options.signed && !stimmt

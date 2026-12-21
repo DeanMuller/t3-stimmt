@@ -8609,6 +8609,7 @@
   "0a9ab095e055f9f1": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. Téléchargez la mise à jour disponible pour passer à la version native Apple Silicon.",
   "f7fa423b8e364a86": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. Redémarrez pour installer la version Apple Silicon téléchargée.",
   "8f474b265b1c1c18": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. La prochaine mise à jour de l’app la remplacera par la version native Apple Silicon.",
+  "8312da419a283df4": "Téléchargez le fichier DMG pour Apple Silicon sur GitHub. Quittez T3 Stimmt, puis remplacez l’app dans Applications.",
   "58403ab5a809153d": [
     "La mise à jour ",
     ["version"],

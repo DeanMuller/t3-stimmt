@@ -8071,6 +8071,7 @@
   "0a9ab095e055f9f1": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。ネイティブの Apple Silicon ビルドに切り替えるには、利用可能な更新をダウンロードしてください。",
   "f7fa423b8e364a86": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。ダウンロードした Apple Silicon ビルドをインストールするには再起動してください。",
   "8f474b265b1c1c18": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。次回のアプリ更新でネイティブの Apple Silicon ビルドに置き換えられます。",
+  "8312da419a283df4": "GitHub から Apple シリコン用の DMG をダウンロードしてください。T3 Stimmt を終了し、「アプリケーション」内のアプリを置き換えてください。",
   "58403ab5a809153d": [
     "更新 ",
     ["version"],

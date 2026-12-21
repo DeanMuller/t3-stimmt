@@ -7984,6 +7984,7 @@
   "0a9ab095e055f9f1": "이 Mac은 Apple Silicon을 사용하지만 T3 Code는 아직 Rosetta에서 Intel 빌드로 실행 중입니다. 사용 가능한 업데이트를 다운로드하여 네이티브 Apple Silicon 빌드로 전환하세요.",
   "f7fa423b8e364a86": "이 Mac은 Apple Silicon을 사용하지만 T3 Code는 아직 Rosetta에서 Intel 빌드로 실행 중입니다. 다운로드한 Apple Silicon 빌드를 설치하려면 다시 시작하세요.",
   "8f474b265b1c1c18": "이 Mac은 Apple Silicon을 사용하지만 T3 Code는 아직 Rosetta에서 Intel 빌드로 실행 중입니다. 다음 앱 업데이트 때 네이티브 Apple Silicon 빌드로 교체됩니다.",
+  "8312da419a283df4": "GitHub에서 Apple Silicon용 DMG를 다운로드하세요. T3 Stimmt를 종료한 다음 응용 프로그램 폴더에서 앱을 교체하세요.",
   "58403ab5a809153d": [
     "업데이트 ",
     ["version"],

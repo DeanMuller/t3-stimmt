@@ -4,7 +4,7 @@ import type {
   DesktopUpdateActionResult,
   DesktopUpdateState,
 } from "@t3tools/contracts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -111,9 +111,26 @@ export function getArm64IntelBuildWarningDescription(
   );
 }
 
-export const manualUpdateGuidance = msg(
-  "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-);
+export function manualUpdateGuidance(state: DesktopUpdateState) {
+  return state.manualInstaller === "stimmt-dmg"
+    ? msg(
+        "Download the Apple Silicon DMG from GitHub. Quit T3 Stimmt, then replace it in Applications.",
+      )
+    : msg(
+        "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+      );
+}
+
+export function manualUpdatePage(state: DesktopUpdateState): string {
+  if (state.manualInstaller === "stimmt-dmg") {
+    const repository = "DeanMuller/t3-stimmt";
+    return (
+      getDesktopUpdateReleaseUrl(state.availableVersion, repository) ??
+      getDesktopUpdateReleaseHistoryUrl(repository)
+    );
+  }
+  return desktopDownloadPage(state.channel);
+}
 
 export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,

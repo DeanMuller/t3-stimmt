@@ -9,6 +9,8 @@ The fork uses [Prepare T3 Stimmt for macOS](../../.github/workflows/stimmt-macos
 3. When ready, create a GitHub release on the fork for the workflow's exact commit, tagged `v1.0.1` for that example. Upload the individual DMG, ZIP, blockmaps and `latest-mac.yml` unchanged. Publish it as the latest stable release.
 4. Install the first signed DMG manually. With the stable channel selected, use **Check for Updates** on that installation after publishing the next version. The sidebar should offer the newer fork version. Development builds skip desktop updates.
 
+For a manual Apple Silicon release, set `T3CODE_DESKTOP_UPDATE_REPOSITORY=DeanMuller/t3-stimmt` and run `vp run dist:desktop:dmg:arm64 --build-version <version>` without `--signed`. The packager marks these builds for manual installation. Publish all the files in step 3 together, including the ZIP and manifest. Even manual installs use the GitHub update feed to check versions. The sidebar and Settings open the matching GitHub release. Install the DMG manually when upgrading from v0.1.18 or earlier.
+
 This workflow only covers the desktop app and its bundled server. It does not publish standalone server or CLI packages.
 
 ## Upstream T3 Code

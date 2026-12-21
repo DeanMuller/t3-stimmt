@@ -489,16 +489,18 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  // electron-updater uses this marker to install .deb updates with dpkg.
-  const isDebPackage =
-    environment.platform === "linux" && environment.isPackaged
+  const packageType =
+    (environment.platform === "linux" || environment.platform === "darwin") &&
+    environment.isPackaged
       ? yield* fileSystem
           .readFileString(environment.path.join(environment.resourcesPath, "package-type"))
           .pipe(
-            Effect.map((packageType) => packageType.trim() === "deb"),
-            Effect.orElseSucceed(() => false),
+            Effect.map((value) => value.trim()),
+            Effect.orElseSucceed(() => ""),
           )
-      : false;
+      : "";
+  const isDebPackage = environment.platform === "linux" && packageType === "deb";
+  const manualMac = environment.platform === "darwin" && packageType === "stimmt-dmg";
 
   const officialFeed = Option.exists(
     appUpdateYmlConfig,
@@ -506,7 +508,7 @@ export const make = Effect.gen(function* () {
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
-  const manualInstall =
+  const extractedAppImage =
     (mockUpdates || officialFeed) &&
     environment.platform === "linux" &&
     environment.isPackaged &&
@@ -520,6 +522,8 @@ export const make = Effect.gen(function* () {
       Effect.map((info) => info.type === "File" && Option.contains(info.uid, userId)),
       Effect.orElseSucceed(() => false),
     ));
+
+  const manualInstall = manualMac || extractedAppImage;
 
   const resolveDisabledReason = Effect.sync(() => {
     return Option.fromNullishOr(
@@ -1003,6 +1007,7 @@ export const make = Effect.gen(function* () {
     Ref.get(notAppliedVersionRef).pipe(
       Effect.map((notAppliedVersion) => ({
         ...createBaseUpdateState(channel, disabledReason, manualInstall, environment),
+        ...(manualMac ? { manualInstaller: "stimmt-dmg" as const } : {}),
         // Callers fall back to the channel's reason only when nothing else turns updates off.
         ...(Option.isSome(disabledReason) &&
         disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))

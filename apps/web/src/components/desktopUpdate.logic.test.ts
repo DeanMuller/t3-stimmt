@@ -5,6 +5,7 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
   installDesktopUpdate,
+  manualUpdatePage,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
 
@@ -28,6 +29,19 @@ const baseState: DesktopUpdateState = {
 };
 
 describe("desktop update button state", () => {
+  it("opens the matching Stimmt release for manual DMG installs only", () => {
+    const state = {
+      ...baseState,
+      enabled: false,
+      status: "manual" as const,
+      availableVersion: "1.2.4",
+    };
+    expect(manualUpdatePage({ ...state, manualInstaller: "stimmt-dmg" })).toBe(
+      "https://github.com/DeanMuller/t3-stimmt/releases/tag/v1.2.4",
+    );
+    expect(manualUpdatePage(state)).toBe("https://t3.codes/download");
+  });
+
   it("explains a restart refused because the downloaded version changed", () => {
     const result = {
       accepted: false,
