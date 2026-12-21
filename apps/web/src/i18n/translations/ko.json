@@ -9011,6 +9011,7 @@
   "92628396c558d315": "준비 중",
   "663b7ebb68c09c16": [["name"], " 업로드 다시 시도"],
   "ca2186d929e928bc": [["name"], " 제거"],
+  "397ed317fe839b93": "게시하면 멘션한 사람이 작업의 협업 참여자로 추가됩니다.",
   "144142ac0ee6dd52": [["name"], " 재생"],
   "d02690dfa6033e39": "다시 첨부",
   "96519fc477521468": "보내려면 제거",
@@ -12160,6 +12161,7 @@
   "74f2a3cac928b01b": "모두 표시",
   "012b7628608bc604": "일치하는 프로젝트가 없습니다.",
   "af7eb4f9c7f0f575": "필터",
+  "a4d35c47d2cac78f": "상태별로 작업 숨기기",
   "08247dd39b0c85ff": "담당자",
   "d27f13e1e62caffb": "미배정",
   "a87212dee280b4c9": "없음",
@@ -15642,6 +15644,7 @@
   "9e23a61b8944e29c": "No matching Asana tasks",
   "fb6cb5a31d6a5a0e": "No open tasks assigned to you",
   "10fd78264bb8eab6": "작업 중 필터 해제",
+  "e7080fa75f0659d1": "모든 상태 표시",
   "fce0d31626602a1e": "Try clearing your search or project filter.",
   "3c314937520f1cfd": "Tasks assigned to you in Asana will appear here live.",
   "92a109e51e23881d": {

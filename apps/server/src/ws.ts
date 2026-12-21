@@ -3646,6 +3646,7 @@ const layerWsRpc = (
           [WS_METHODS.asanaSetConfig]: (input) => asana.setConfig(input),
           [WS_METHODS.asanaMyTasks]: (input) => asana.myTasks(input),
           [WS_METHODS.asanaTaskDetail]: (input) => asana.taskDetail(input),
+          [WS_METHODS.asanaSearchUsers]: (input) => asana.searchUsers(input),
           [WS_METHODS.asanaPostComment]: (input) => asana.postComment(input),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),

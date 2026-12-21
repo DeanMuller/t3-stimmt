@@ -9615,6 +9615,7 @@
   "92628396c558d315": "Preparando",
   "663b7ebb68c09c16": ["Reintentar la subida de ", ["name"]],
   "ca2186d929e928bc": ["Quitar ", ["name"]],
+  "397ed317fe839b93": "Al publicar, las personas mencionadas se añadirán como colaboradoras de la tarea.",
   "144142ac0ee6dd52": ["Reproducir ", ["name"]],
   "d02690dfa6033e39": "Volver a adjuntar",
   "96519fc477521468": "Quítalo para enviar",
@@ -12857,6 +12858,7 @@
   "74f2a3cac928b01b": "Mostrar todo",
   "012b7628608bc604": "No hay proyectos que coincidan.",
   "af7eb4f9c7f0f575": "Filtros",
+  "a4d35c47d2cac78f": "Ocultar tareas por estado",
   "08247dd39b0c85ff": "Asignado",
   "d27f13e1e62caffb": "Sin asignar",
   "a87212dee280b4c9": "Ninguno",
@@ -16557,6 +16559,7 @@
   "9e23a61b8944e29c": "No matching Asana tasks",
   "fb6cb5a31d6a5a0e": "No open tasks assigned to you",
   "10fd78264bb8eab6": "Quitar filtro de hilos en ejecución",
+  "e7080fa75f0659d1": "Mostrar todos los estados",
   "fce0d31626602a1e": "Try clearing your search or project filter.",
   "3c314937520f1cfd": "Tasks assigned to you in Asana will appear here live.",
   "92a109e51e23881d": {

@@ -322,28 +322,31 @@ export function AsanaQuickRunCard({
     continueThread: targetModeOverride === "new" ? null : matchedThread?.thread,
   };
 
-  const actionLabel =
-    collapsed || (continuingExisting && options.mergeTarget !== "none")
-      ? runLabel
-      : continuingRunning
-        ? hasFollowUpActions
-          ? gt`Queue follow-up`
-          : gt`Open running thread`
-        : continuingExisting
-          ? gt`Continue thread`
-          : options.mergeTarget === "none"
-            ? gt`Run`
-            : gt`Run & merge`;
+  const actionLabel = continuingRunning
+    ? hasFollowUpActions
+      ? gt`Queue follow-up`
+      : gt`Open running thread`
+    : continuingExisting
+      ? gt`Continue thread`
+      : options.mergeTarget === "none"
+        ? gt`Run`
+        : gt`Run & merge`;
   const runButton = (
-    <Button
-      size={collapsed ? "sm-multiline" : "multiline"}
-      className={collapsed ? "max-w-[60%]" : "w-full"}
-      aria-description={runLabel === actionLabel ? undefined : runLabel}
-      disabled={!canLaunch || launching || (baseRefs.data?.isRepo && !worktreeBase?.branch)}
-      onClick={() => {
-        if (!canLaunch) return;
-        void onQuickRun(launchInput);
-      }}
+    <SharedTooltipTrigger
+      label={runLabel}
+      disabled={runLabel === actionLabel ? true : undefined}
+      render={
+        <Button
+          size={collapsed ? "sm" : "default"}
+          className={collapsed ? "max-w-[55%]" : "w-full"}
+          aria-description={runLabel === actionLabel ? undefined : runLabel}
+          disabled={!canLaunch || launching || (baseRefs.data?.isRepo && !worktreeBase?.branch)}
+          onClick={() => {
+            if (!canLaunch) return;
+            void onQuickRun(launchInput);
+          }}
+        />
+      }
     >
       {continuingRunning && !hasFollowUpActions ? (
         <ArrowUpRightIcon className="size-3.5" />
@@ -352,8 +355,8 @@ export function AsanaQuickRunCard({
       ) : (
         <PlayIcon className="size-3.5" />
       )}
-      <span>{launching ? gt`Starting…` : actionLabel}</span>
-    </Button>
+      <span className="truncate">{launching ? gt`Starting…` : actionLabel}</span>
+    </SharedTooltipTrigger>
   );
   const heading = continuingExisting ? <T>Continue thread</T> : <T>Quick run</T>;
   const model = activeEntry?.models.find(
@@ -693,9 +696,8 @@ export function AsanaQuickRunCard({
         </div>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <Button
-          size="multiline"
           className="w-full"
           variant="outline"
           disabled={!canLaunch || launching}
@@ -705,7 +707,9 @@ export function AsanaQuickRunCard({
           }}
         >
           <SquarePenIcon className="size-3.5" />
-          <T>Open in draft</T>
+          <span className="truncate">
+            <T>Open in draft</T>
+          </span>
         </Button>
         {runButton}
       </div>

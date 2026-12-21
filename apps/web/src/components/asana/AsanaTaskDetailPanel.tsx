@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import {
   asanaTaskDisplayKey,
   asanaTaskDisplayTitle,
@@ -8,7 +7,6 @@ import {
   type AsanaProjectMatch,
   type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isListedThreadLineage,
@@ -24,26 +22,22 @@ import {
   CircleIcon,
   ExternalLinkIcon,
   MessageSquareIcon,
-  SendIcon,
   XIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { asanaEnvironment, asanaHasOlderSettledAtom } from "../../state/asana";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { RelativeTime } from "../RelativeTime";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { InputGroup, InputGroupAddon } from "../ui/input-group";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Separator } from "../ui/separator";
 import { Skeleton } from "../ui/skeleton";
-import { Textarea } from "../ui/textarea";
-import { toastManager } from "../ui/toast";
 import { AsanaAvatar, AsanaTaskFields } from "./AsanaTaskFields";
+import { AsanaCommentComposer } from "./AsanaCommentComposer";
 import { AsanaRichText } from "./AsanaRichText";
 import { AsanaThreadLink } from "./AsanaThreadLink";
 import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
@@ -56,6 +50,7 @@ import {
 interface AsanaTaskDetailPanelProps {
   readonly environmentId: EnvironmentId;
   readonly task: AsanaTaskSummary;
+  readonly workspaceGid: string | null;
   readonly viewer: AsanaUser | null;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMappings: Readonly<Record<string, ProjectId>>;
@@ -74,6 +69,7 @@ export function AsanaTaskDetailPanel({
   environmentId,
   task,
   viewer,
+  workspaceGid,
   projects,
   projectMappings,
   matchedProject,
@@ -133,35 +129,6 @@ export function AsanaTaskDetailPanel({
     asanaEnvironment.refreshTaskDetail(appAtomRegistry, {
       environmentId,
       input: { taskGid: task.gid },
-    });
-  };
-
-  const postComment = useAtomCommand(asanaEnvironment.postComment, { reportFailure: false });
-  const [commentDraft, setCommentDraft] = useState("");
-  const [postingComment, setPostingComment] = useState(false);
-
-  const submitComment = async () => {
-    const text = commentDraft.trim();
-    if (!text || postingComment) return;
-    setPostingComment(true);
-    const result = await postComment({
-      environmentId,
-      input: { taskGid: activeTask.gid, text },
-    });
-    setPostingComment(false);
-    if (result._tag === "Failure") {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: gt`Could not post comment to Asana`,
-        description: asanaErrorMessage(error) ?? gt`The Asana request failed.`,
-      });
-      return;
-    }
-    setCommentDraft("");
-    toastManager.add({
-      type: "success",
-      title: gt`Comment posted to Asana`,
     });
   };
 
@@ -362,39 +329,11 @@ export function AsanaTaskDetailPanel({
                   <AsanaAvatar name={viewer.name} photoUrl={viewer.photoUrl} />
                 </span>
               ) : null}
-              <InputGroup className="min-w-0 flex-1">
-                <Textarea
-                  unstyled
-                  className="min-w-0"
-                  rows={1}
-                  value={commentDraft}
-                  disabled={postingComment}
-                  aria-label={gt`Add a comment`}
-                  placeholder={gt`Add a comment…`}
-                  onChange={(event) => setCommentDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      (event.metaKey || event.ctrlKey) &&
-                      event.key === "Enter" &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      event.preventDefault();
-                      void submitComment();
-                    }
-                  }}
-                />
-                <InputGroupAddon align="inline-end" inset="pill">
-                  <Button
-                    size="icon-sm"
-                    variant="ghost-muted"
-                    aria-label={postingComment ? gt`Posting…` : gt`Post to Asana`}
-                    disabled={postingComment || commentDraft.trim().length === 0}
-                    onClick={() => void submitComment()}
-                  >
-                    <SendIcon className="size-4" />
-                  </Button>
-                </InputGroupAddon>
-              </InputGroup>
+              <AsanaCommentComposer
+                environmentId={environmentId}
+                workspaceGid={workspaceGid}
+                taskGid={activeTask.gid}
+              />
             </div>
           </section>
         </div>

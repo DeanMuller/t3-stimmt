@@ -255,6 +255,8 @@ import {
   AsanaMyTasksResult,
   AsanaPostCommentInput,
   AsanaPostCommentResult,
+  AsanaSearchUsersInput,
+  AsanaUser,
   AsanaServiceError,
   AsanaSetConfigInput,
   AsanaTaskDetail,
@@ -805,6 +807,7 @@ export const WS_METHODS = {
   asanaSetConfig: "asana.setConfig",
   asanaMyTasks: "asana.myTasks",
   asanaTaskDetail: "asana.taskDetail",
+  asanaSearchUsers: "asana.searchUsers",
   asanaPostComment: "asana.postComment",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
@@ -1767,6 +1770,12 @@ const WsAsanaMyTasksRpc = Rpc.make(WS_METHODS.asanaMyTasks, {
 const WsAsanaTaskDetailRpc = Rpc.make(WS_METHODS.asanaTaskDetail, {
   payload: AsanaTaskDetailInput,
   success: AsanaTaskDetail,
+  error: AsanaRpcError,
+});
+
+const WsAsanaSearchUsersRpc = Rpc.make(WS_METHODS.asanaSearchUsers, {
+  payload: AsanaSearchUsersInput,
+  success: Schema.Array(AsanaUser),
   error: AsanaRpcError,
 });
 
@@ -2855,6 +2864,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsAsanaSetConfigRpc,
   WsAsanaMyTasksRpc,
   WsAsanaTaskDetailRpc,
+  WsAsanaSearchUsersRpc,
   WsAsanaPostCommentRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,

@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const AsanaWorkspace = Schema.Struct({
   gid: Schema.String,
@@ -45,6 +45,7 @@ export const AsanaTaskSummary = Schema.Struct({
   gid: Schema.String,
   name: Schema.String,
   customId: Schema.NullOr(Schema.String),
+  status: Schema.optional(Schema.String),
   completed: Schema.Boolean,
   dueOn: Schema.NullOr(Schema.String),
   dueAt: Schema.NullOr(Schema.String),
@@ -153,9 +154,24 @@ export const AsanaTaskDetailInput = Schema.Struct({
 });
 export type AsanaTaskDetailInput = typeof AsanaTaskDetailInput.Type;
 
+export const AsanaSearchUsersInput = Schema.Struct({
+  workspaceGid: TrimmedNonEmptyString,
+  query: Schema.String.check(Schema.isMaxLength(100)),
+});
+export type AsanaSearchUsersInput = typeof AsanaSearchUsersInput.Type;
+
+const AsanaMention = Schema.Struct({
+  userGid: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  start: NonNegativeInt,
+});
+export type AsanaMention = typeof AsanaMention.Type;
+
 export const AsanaPostCommentInput = Schema.Struct({
   taskGid: TrimmedNonEmptyString,
-  text: TrimmedNonEmptyString,
+  // Mention offsets refer to the untrimmed textarea value.
+  text: NonBlankString,
+  mentions: Schema.optional(Schema.Array(AsanaMention)),
 });
 export type AsanaPostCommentInput = typeof AsanaPostCommentInput.Type;
 

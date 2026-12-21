@@ -3,8 +3,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { ProjectId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -48,7 +50,8 @@ describe("AsanaService", () => {
   it.effect(
     "connects, fetches assigned tasks and detail, persists mappings, posts comments, and disconnects",
     () => {
-      const postedComments: Array<{ readonly taskGid: string; readonly text: string }> = [];
+      const writes: unknown[] = [];
+      let rejectFollowers = false;
       const httpClient = makeFakeHttpClient(({ method, url, auth, body }) => {
         if (auth !== "Bearer good-pat") {
           return {
@@ -120,6 +123,8 @@ describe("AsanaService", () => {
                   custom_fields: [
                     { gid: "ref", name: "Reference", display_value: "GW-100" },
                     { gid: "id", name: "TS", id_prefix: null, display_value: "TS-2077" },
+                    { gid: "project-status", name: "Projectstatus", display_value: "Development" },
+                    { gid: "status", name: "Status", display_value: "Ready for production" },
                   ],
                   completed: false,
                   due_on: null,
@@ -244,9 +249,20 @@ describe("AsanaService", () => {
             },
           };
         }
+        if (method === "GET" && url.pathname === "/api/1.0/workspaces/ws-2/typeahead") {
+          expect(url.searchParams.get("resource_type")).toBe("user");
+          expect(url.searchParams.get("query")).toBe("Alex");
+          return { status: 200, body: { data: [{ gid: "123", name: "Alex Smith" }] } };
+        }
+        if (method === "POST" && url.pathname === "/api/1.0/tasks/task-1/addFollowers") {
+          writes.push(body);
+          return rejectFollowers
+            ? { status: 403, body: { errors: [{ message: "Sharing denied" }] } }
+            : { status: 200, body: { data: {} } };
+        }
         if (method === "POST" && url.pathname === "/api/1.0/tasks/task-1/stories") {
           const text = (body as { data?: { text?: string } })?.data?.text ?? "";
-          postedComments.push({ taskGid: "task-1", text });
+          writes.push(body);
           return {
             status: 201,
             body: {
@@ -304,6 +320,7 @@ describe("AsanaService", () => {
         expect(myTasks.tasks[0]?.assigneeSectionName).toBe("Do today");
         expect(myTasks.tasks[1]?.assigneeSectionName).toBeNull();
         expect(myTasks.tasks[1]?.customId).toBe("TS-2077");
+        expect(myTasks.tasks[1]?.status).toBe("Ready for production");
 
         const detail = yield* asana.taskDetail({ taskGid: "task-1" });
         expect(detail.task.notes).toBe("Full notes");
@@ -341,7 +358,36 @@ describe("AsanaService", () => {
           text: "Deployed to staging.",
         });
         expect(posted.comment.gid).toBe("story-new");
-        expect(postedComments).toEqual([{ taskGid: "task-1", text: "Deployed to staging." }]);
+        const [alex] = yield* asana.searchUsers({ workspaceGid: "ws-2", query: "Alex" });
+        expect(alex).toMatchObject({ gid: "123", name: "Alex Smith" });
+        const taggedComment = {
+          taskGid: "task-1",
+          text: "  @Alex Smith & <team>\n@Sam, check @Alex Smith and @Sam",
+          mentions: [
+            { start: 2, userGid: "123", name: "Alex Smith" },
+            { start: 23, userGid: "456", name: "Sam" },
+            { start: 35, userGid: "123", name: "Alex Smith" },
+          ],
+        };
+        const posting = yield* Effect.forkChild(asana.postComment(taggedComment));
+        yield* TestClock.adjust("2 seconds");
+        expect(writes).toEqual([
+          { data: { text: "Deployed to staging." } },
+          { data: { followers: ["123", "456"] } },
+        ]);
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(posting);
+        expect(writes[2]).toEqual({
+          data: {
+            html_text:
+              '<body><a data-asana-gid="123"/> &amp; &lt;team&gt;\n<a data-asana-gid="456"/>, check <a data-asana-gid="123"/> and @Sam</body>',
+          },
+        });
+        rejectFollowers = true;
+        const rejected = yield* Effect.flip(asana.postComment(taggedComment));
+        expect(rejected.operation).toBe("addFollowers");
+        expect(writes).toHaveLength(4);
+        expect(writes[3]).toEqual({ data: { followers: ["123", "456"] } });
 
         const disconnected = yield* asana.connect({ token: null });
         expect(disconnected.connected).toBe(false);

@@ -13,6 +13,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { AsanaTaskSummary, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import {
   ArrowDownUpIcon,
@@ -20,6 +21,7 @@ import {
   ExternalLinkIcon,
   FolderIcon,
   LayersIcon,
+  LayoutGridIcon,
   ListFilterIcon,
   SearchIcon,
   SettingsIcon,
@@ -29,6 +31,7 @@ import { Fragment, memo, useEffect, useEffectEvent, useRef, useState } from "rea
 
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -62,6 +65,8 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import {
   Menu,
+  MenuCheckboxItem,
+  MenuGroup,
   MenuGroupLabel,
   MenuPopup,
   MenuRadioGroup,
@@ -76,6 +81,7 @@ import { Separator } from "../ui/separator";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
 import { AsanaTaskDetailPanel } from "./AsanaTaskDetailPanel";
 import { AsanaTaskRow } from "./AsanaTaskRow";
@@ -84,6 +90,7 @@ import { useAsanaQuickRun } from "./useAsanaQuickRun";
 const ASANA_PAT_HELP_URL = "https://app.asana.com/0/my-apps";
 const LIVE_POLL_INTERVAL_MS = 60_000;
 const ALL_PROJECTS_FILTER = "__all__";
+const HiddenStatuses = Schema.Array(Schema.String);
 const EMPTY_TASKS: ReadonlyArray<AsanaTaskSummary> = Object.freeze([]);
 const EMPTY_MAPPINGS: Readonly<Record<string, ProjectId>> = Object.freeze({});
 const EMPTY_PREFETCH_ATOM = Atom.make(null).pipe(Atom.withLabel("web-asana-prefetch:empty"));
@@ -311,6 +318,63 @@ const AsanaTaskPrefetcher = memo(function AsanaTaskPrefetcher() {
   return null;
 });
 
+interface AsanaProjectOption {
+  readonly gid: string;
+  readonly name: string;
+  readonly count: number;
+}
+
+function AsanaProjectSidebar({
+  projects,
+  total,
+  selected,
+  onSelect,
+}: {
+  readonly projects: ReadonlyArray<AsanaProjectOption>;
+  readonly total: number;
+  readonly selected: string;
+  readonly onSelect: (gid: string) => void;
+}) {
+  const gt = useGT();
+  const renderProject = ({ gid, name, count }: AsanaProjectOption) => {
+    const Icon = gid === ALL_PROJECTS_FILTER ? LayoutGridIcon : FolderIcon;
+    return (
+      <SharedTooltipTrigger
+        key={gid}
+        label={name}
+        disabled={gid === ALL_PROJECTS_FILTER}
+        side="right"
+        render={
+          <button
+            type="button"
+            aria-pressed={selected === gid}
+            onClick={() => onSelect(gid)}
+            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-foreground/10 aria-pressed:font-medium"
+          />
+        }
+      >
+        <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate">
+          {name.replace(/ - In Progress \(\d+\)$/i, "")}
+        </span>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{count}</span>
+      </SharedTooltipTrigger>
+    );
+  };
+
+  return (
+    <nav aria-label={gt`Projects`} className="hidden w-56 shrink-0 border-r @3xl/asana:block">
+      <div className="sticky top-3 flex max-h-[calc(100dvh-9rem)] flex-col pe-3">
+        <h2 className="px-2 pb-2 text-xs font-medium text-muted-foreground">
+          <T>Projects</T>
+        </h2>
+        {renderProject({ gid: ALL_PROJECTS_FILTER, name: gt`All projects`, count: total })}
+        <div className="overflow-y-auto">{projects.map(renderProject)}</div>
+      </div>
+    </nav>
+  );
+}
+
 export function AsanaPage() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -335,7 +399,7 @@ export function AsanaPage() {
   const [workspaceOverride, setWorkspaceOverride] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [workingOnly, setWorkingOnly] = useState(false);
-  const [asanaProjectFilter, setAsanaProjectFilter] = useState<string>(ALL_PROJECTS_FILTER);
+  const [selectedProjectGid, setSelectedProjectGid] = useState<string>(ALL_PROJECTS_FILTER);
   const [groupBy, setGroupBy] = useState<GroupByMode>("project");
   const [sortBy, setSortBy] = useState<SortMode>("project");
   const [selectedTaskGid, setSelectedTaskGid] = useState<string | null>(null);
@@ -403,6 +467,11 @@ export function AsanaPage() {
   const connection = data?.connection ?? null;
   const rawTasks = data?.tasks ?? EMPTY_TASKS;
   const projectMappings = connection?.projectMappings ?? EMPTY_MAPPINGS;
+  const [hiddenStatuses, setHiddenStatuses] = useLocalStorage(
+    `t3code:asana:hidden-statuses:${environmentId}:${connection?.user?.gid}:${connection?.selectedWorkspaceGid}`,
+    [],
+    HiddenStatuses,
+  );
 
   const projectById = new Map<ProjectId, EnvironmentProject>();
   for (const project of environmentProjects) {
@@ -412,9 +481,13 @@ export function AsanaPage() {
 
   const preparedTasks: Array<PreparedAsanaTask> = [];
   const preparedByGid = new Map<string, PreparedAsanaTask>();
-  const asanaProjectMap = new Map<string, string>();
+  const statuses = new Set(hiddenStatuses);
   for (const task of rawTasks) {
     if (task.completed) continue;
+    if (task.status) {
+      statuses.add(task.status);
+      if (hiddenStatuses.includes(task.status)) continue;
+    }
     const { displayKey, displayTitle } = getTaskDisplayMeta(task);
     const matchedProject = projectMatcher.match(task);
     const matchedThread = threadIndex.findMatch({
@@ -436,27 +509,34 @@ export function AsanaPage() {
     };
     preparedTasks.push(prepared);
     preparedByGid.set(task.gid, prepared);
-    for (const project of task.projects) {
-      if (!asanaProjectMap.has(project.gid)) asanaProjectMap.set(project.gid, project.name);
-    }
   }
 
-  const asanaProjectOptions = [...asanaProjectMap.entries()]
-    .map(([gid, name]) => ({ gid, name }))
-    .toSorted((a, b) => nameCollator.compare(a.name, b.name));
-
   const queryNormalized = searchQuery.trim().toLowerCase();
+  const asanaProjectMap = new Map<string, AsanaProjectOption>();
+  const searchResults: Array<PreparedAsanaTask> = [];
+  let allProjectsCount = 0;
+  for (const entry of preparedTasks) {
+    const matches = !queryNormalized || getTaskSearchText(entry.task).includes(queryNormalized);
+    if (matches) searchResults.push(entry);
+    const counted = matches && (!workingOnly || entry.matchedThread?.thread.working);
+    if (counted) allProjectsCount++;
+    for (const { gid, name } of entry.task.projects) {
+      const count = (asanaProjectMap.get(gid)?.count ?? 0) + (counted ? 1 : 0);
+      asanaProjectMap.set(gid, { gid, name, count });
+    }
+  }
+  const asanaProjectOptions = [...asanaProjectMap.values()].toSorted((a, b) =>
+    nameCollator.compare(a.name, b.name),
+  );
+  const asanaProjectFilter = asanaProjectMap.has(selectedProjectGid)
+    ? selectedProjectGid
+    : ALL_PROJECTS_FILTER;
   const matchingTasks = sortPreparedTasks(
-    preparedTasks.filter((entry) => {
-      if (
-        asanaProjectFilter !== ALL_PROJECTS_FILTER &&
-        !entry.task.projects.some((project) => project.gid === asanaProjectFilter)
-      ) {
-        return false;
-      }
-      if (!queryNormalized) return true;
-      return getTaskSearchText(entry.task).includes(queryNormalized);
-    }),
+    asanaProjectFilter === ALL_PROJECTS_FILTER
+      ? searchResults
+      : searchResults.filter((entry) =>
+          entry.task.projects.some((project) => project.gid === asanaProjectFilter),
+        ),
     sortBy,
   );
 
@@ -475,6 +555,11 @@ export function AsanaPage() {
     }
     setScrollBucket(0);
   };
+
+  const handleProjectChange = useStableCallback((gid: string) => {
+    setSelectedProjectGid(gid || ALL_PROJECTS_FILTER);
+    resetScrollTop();
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks quantized viewport scroll and resize for flow-layout virtualization
   useEffect(() => {
@@ -620,7 +705,7 @@ export function AsanaPage() {
     if (!workspaceGid || environmentId === null) return;
     setWorkspaceOverride(workspaceGid);
     setWorkingOnly(false);
-    setAsanaProjectFilter(ALL_PROJECTS_FILTER);
+    setSelectedProjectGid(ALL_PROJECTS_FILTER);
     resetScrollTop();
     await setConfig({
       environmentId,
@@ -659,7 +744,8 @@ export function AsanaPage() {
   );
 
   const isConnected = connection !== null && connection.connected && connection.user !== null;
-  const activeFilterCount = asanaProjectFilter !== ALL_PROJECTS_FILTER ? 1 : 0;
+  const activeFilterCount =
+    hiddenStatuses.length + (asanaProjectFilter !== ALL_PROJECTS_FILTER ? 1 : 0);
   const hasProjects = environmentProjects.length > 0;
 
   return (
@@ -700,6 +786,7 @@ export function AsanaPage() {
                   onValueChange={(value) => {
                     if (value) {
                       setSelectedEnvironmentOverride(value as EnvironmentId);
+                      setSelectedProjectGid(ALL_PROJECTS_FILTER);
                       setSelectedTaskGid(null);
                       setQuickRunPopover(null);
                       setWorkingOnly(false);
@@ -976,13 +1063,40 @@ export function AsanaPage() {
                           </>
                         ) : null}
 
+                        {statuses.size > 0 ? (
+                          <MenuGroup>
+                            <MenuGroupLabel>
+                              <T>Hide tasks by status</T>
+                            </MenuGroupLabel>
+                            {[...statuses].toSorted(nameCollator.compare).map((status) => (
+                              <MenuCheckboxItem
+                                key={status}
+                                variant="switch"
+                                closeOnClick={false}
+                                checked={hiddenStatuses.includes(status)}
+                                onCheckedChange={(hidden) => {
+                                  setHiddenStatuses(
+                                    hidden
+                                      ? [...hiddenStatuses, status]
+                                      : hiddenStatuses.filter((value) => value !== status),
+                                  );
+                                  if (selectedEntry?.task.status === status)
+                                    setSelectedTaskGid(null);
+                                  resetScrollTop();
+                                }}
+                              >
+                                {status}
+                              </MenuCheckboxItem>
+                            ))}
+                          </MenuGroup>
+                        ) : null}
+                        {statuses.size > 0 && asanaProjectOptions.length > 0 ? (
+                          <MenuSeparator />
+                        ) : null}
                         {asanaProjectOptions.length > 0 ? (
                           <MenuRadioGroup
                             value={asanaProjectFilter}
-                            onValueChange={(value) => {
-                              setAsanaProjectFilter(value || ALL_PROJECTS_FILTER);
-                              resetScrollTop();
-                            }}
+                            onValueChange={handleProjectChange}
                           >
                             <MenuGroupLabel>
                               <T>Asana project</T>
@@ -1048,87 +1162,102 @@ export function AsanaPage() {
                     </Button>
                   </div>
 
-                  {filteredTasks.length === 0 ? (
-                    <Empty className="flex-1">
-                      <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                          <SearchIcon className="size-5" />
-                        </EmptyMedia>
-                        <EmptyTitle>
-                          {workingOnly ? (
-                            <T>No matching threads are working</T>
-                          ) : queryNormalized || asanaProjectFilter !== ALL_PROJECTS_FILTER ? (
-                            <T>No matching Asana tasks</T>
-                          ) : (
-                            <T>No open tasks assigned to you</T>
-                          )}
-                        </EmptyTitle>
-                        <EmptyDescription>
-                          {workingOnly ? (
-                            <InlineButton onClick={() => setWorkingOnly(false)}>
-                              <T>Clear working filter</T>
-                            </InlineButton>
-                          ) : queryNormalized || asanaProjectFilter !== ALL_PROJECTS_FILTER ? (
-                            <T>Try clearing your search or project filter.</T>
-                          ) : (
-                            <T>Tasks assigned to you in Asana will appear here live.</T>
-                          )}
-                        </EmptyDescription>
-                      </EmptyHeader>
-                    </Empty>
-                  ) : (
-                    <div className="pb-6">
-                      {topSpacerPx > 0 ? <div aria-hidden style={{ height: topSpacerPx }} /> : null}
-                      {visibleItems.map((item) =>
-                        item.kind === "group" ? (
-                          <div
-                            key={item.key}
-                            className={cn(
-                              "flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground/70",
-                              !item.isFirst && "pt-3",
-                            )}
-                          >
-                            {groupBy === "project" ? (
-                              <FolderIcon aria-hidden className="size-3.5 shrink-0" />
+                  <div className="@container/asana flex flex-1 gap-3">
+                    {asanaProjectOptions.length > 0 ? (
+                      <AsanaProjectSidebar
+                        projects={asanaProjectOptions}
+                        total={allProjectsCount}
+                        selected={asanaProjectFilter}
+                        onSelect={handleProjectChange}
+                      />
+                    ) : null}
+                    {filteredTasks.length === 0 ? (
+                      <Empty className="flex-1">
+                        <EmptyHeader>
+                          <EmptyMedia variant="icon">
+                            <SearchIcon className="size-5" />
+                          </EmptyMedia>
+                          <EmptyTitle>
+                            {workingOnly ? (
+                              <T>No matching threads are working</T>
+                            ) : queryNormalized || activeFilterCount > 0 ? (
+                              <T>No matching Asana tasks</T>
                             ) : (
-                              <LayersIcon aria-hidden className="size-3.5 shrink-0" />
+                              <T>No open tasks assigned to you</T>
                             )}
-                            <h2 className="min-w-0 truncate">{item.label}</h2>
-                            <span className="shrink-0 tabular-nums text-muted-foreground/50">
-                              {item.count}
-                            </span>
-                            <Separator className="min-w-2 flex-1" />
-                          </div>
-                        ) : (
-                          <Fragment key={item.key}>
-                            {item.showSeparator ? <Separator /> : null}
-                            <AsanaTaskRow
-                              environmentId={environmentId}
-                              task={item.entry.task}
-                              displayKey={item.entry.displayKey}
-                              displayTitle={item.entry.displayTitle}
-                              resolvedProject={item.entry.resolvedProject}
-                              hasProjects={hasProjects}
-                              todayIso={todayIso}
-                              selected={selectedEntry?.task.gid === item.entry.task.gid}
-                              quickRunOpen={quickRunPopover?.taskGid === item.entry.task.gid}
-                              groupedByProject={groupBy === "project"}
-                              matchedThread={item.entry.matchedThread}
-                              launching={quickRun.launchingTaskGid === item.entry.task.gid}
-                              onSelect={handleSelectTask}
-                              onIntent={handleHoverIntent}
-                              onPrefetchImmediate={handlePrefetchImmediate}
-                              onInstantRun={handleInstantRun}
-                              onOpenQuickRun={handleOpenQuickRun}
-                            />
-                          </Fragment>
-                        ),
-                      )}
-                      {bottomSpacerPx > 0 ? (
-                        <div aria-hidden style={{ height: bottomSpacerPx }} />
-                      ) : null}
-                    </div>
-                  )}
+                          </EmptyTitle>
+                          <EmptyDescription>
+                            {workingOnly ? (
+                              <InlineButton onClick={() => setWorkingOnly(false)}>
+                                <T>Clear working filter</T>
+                              </InlineButton>
+                            ) : hiddenStatuses.length > 0 ? (
+                              <InlineButton onClick={() => setHiddenStatuses([])}>
+                                <T>Show all statuses</T>
+                              </InlineButton>
+                            ) : queryNormalized || asanaProjectFilter !== ALL_PROJECTS_FILTER ? (
+                              <T>Try clearing your search or project filter.</T>
+                            ) : (
+                              <T>Tasks assigned to you in Asana will appear here live.</T>
+                            )}
+                          </EmptyDescription>
+                        </EmptyHeader>
+                      </Empty>
+                    ) : (
+                      <div className="min-w-0 flex-1 pb-6">
+                        {topSpacerPx > 0 ? (
+                          <div aria-hidden style={{ height: topSpacerPx }} />
+                        ) : null}
+                        {visibleItems.map((item) =>
+                          item.kind === "group" ? (
+                            <div
+                              key={item.key}
+                              className={cn(
+                                "flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground/70",
+                                !item.isFirst && "pt-3",
+                              )}
+                            >
+                              {groupBy === "project" ? (
+                                <FolderIcon aria-hidden className="size-3.5 shrink-0" />
+                              ) : (
+                                <LayersIcon aria-hidden className="size-3.5 shrink-0" />
+                              )}
+                              <h2 className="min-w-0 truncate">{item.label}</h2>
+                              <span className="shrink-0 tabular-nums text-muted-foreground/50">
+                                {item.count}
+                              </span>
+                            </div>
+                          ) : (
+                            <Fragment key={item.key}>
+                              {item.showSeparator ? <Separator /> : null}
+                              <AsanaTaskRow
+                                environmentId={environmentId}
+                                task={item.entry.task}
+                                displayKey={item.entry.displayKey}
+                                displayTitle={item.entry.displayTitle}
+                                resolvedProject={item.entry.resolvedProject}
+                                hasProjects={hasProjects}
+                                todayIso={todayIso}
+                                selected={selectedEntry?.task.gid === item.entry.task.gid}
+                                quickRunOpen={quickRunPopover?.taskGid === item.entry.task.gid}
+                                groupedByProject={groupBy === "project"}
+                                matchedThread={item.entry.matchedThread}
+                                launching={quickRun.launchingTaskGid === item.entry.task.gid}
+                                onSelect={handleSelectTask}
+                                onIntent={handleHoverIntent}
+                                onPrefetchImmediate={handlePrefetchImmediate}
+                                onInstantRun={handleInstantRun}
+                                onOpenQuickRun={handleOpenQuickRun}
+                              />
+                            </Fragment>
+                          ),
+                        )}
+                        {bottomSpacerPx > 0 ? (
+                          <div aria-hidden style={{ height: bottomSpacerPx }} />
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
             </WorkspacePageContainer>
@@ -1141,6 +1270,7 @@ export function AsanaPage() {
             environmentId={environmentId}
             task={selectedEntry.task}
             viewer={connection?.user ?? null}
+            workspaceGid={connection?.selectedWorkspaceGid ?? null}
             projects={environmentProjects}
             projectMappings={projectMappings}
             matchedProject={selectedEntry.matchedProject}

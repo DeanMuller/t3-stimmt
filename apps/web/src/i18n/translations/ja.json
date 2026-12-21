@@ -9114,6 +9114,7 @@
   "92628396c558d315": "準備中",
   "663b7ebb68c09c16": [["name"], " のアップロードを再試行"],
   "ca2186d929e928bc": [["name"], " を削除"],
+  "397ed317fe839b93": "投稿すると、メンションしたユーザーがタスクのコラボレーターに追加されます。",
   "144142ac0ee6dd52": [["name"], " を再生"],
   "d02690dfa6033e39": "もう一度添付",
   "96519fc477521468": "送信するには削除してください",
@@ -12307,6 +12308,7 @@
   "74f2a3cac928b01b": "すべて表示",
   "012b7628608bc604": "一致するプロジェクトはありません。",
   "af7eb4f9c7f0f575": "フィルター",
+  "a4d35c47d2cac78f": "ステータス別にタスクを非表示",
   "08247dd39b0c85ff": "担当者",
   "d27f13e1e62caffb": "未割り当て",
   "a87212dee280b4c9": "なし",
@@ -15726,6 +15728,7 @@
   "9e23a61b8944e29c": "No matching Asana tasks",
   "fb6cb5a31d6a5a0e": "No open tasks assigned to you",
   "10fd78264bb8eab6": "処理中フィルターを解除",
+  "e7080fa75f0659d1": "すべてのステータスを表示",
   "fce0d31626602a1e": "Try clearing your search or project filter.",
   "3c314937520f1cfd": "Tasks assigned to you in Asana will appear here live.",
   "92a109e51e23881d": {

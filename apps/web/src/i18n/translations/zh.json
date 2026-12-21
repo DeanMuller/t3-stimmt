@@ -8807,6 +8807,7 @@
   "92628396c558d315": "正在准备",
   "663b7ebb68c09c16": ["重新上传 ", ["name"]],
   "ca2186d929e928bc": ["移除 ", ["name"]],
+  "397ed317fe839b93": "发布后，被提及的人将成为任务协作者。",
   "144142ac0ee6dd52": ["播放 ", ["name"]],
   "d02690dfa6033e39": "重新添加附件",
   "96519fc477521468": "移除后才能发送",
@@ -11896,6 +11897,7 @@
   "74f2a3cac928b01b": "全部显示",
   "012b7628608bc604": "没有匹配的项目。",
   "af7eb4f9c7f0f575": "筛选条件",
+  "a4d35c47d2cac78f": "按状态隐藏任务",
   "08247dd39b0c85ff": "受理人",
   "d27f13e1e62caffb": "未分配",
   "a87212dee280b4c9": "无",
@@ -15369,6 +15371,7 @@
   "9e23a61b8944e29c": "No matching Asana tasks",
   "fb6cb5a31d6a5a0e": "No open tasks assigned to you",
   "10fd78264bb8eab6": "清除工作状态筛选",
+  "e7080fa75f0659d1": "显示所有状态",
   "fce0d31626602a1e": "Try clearing your search or project filter.",
   "3c314937520f1cfd": "Tasks assigned to you in Asana will appear here live.",
   "92a109e51e23881d": {

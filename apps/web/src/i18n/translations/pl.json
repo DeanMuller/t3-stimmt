@@ -10605,6 +10605,7 @@
   "92628396c558d315": "Przygotowywanie",
   "663b7ebb68c09c16": ["Ponów przesyłanie ", ["name"]],
   "ca2186d929e928bc": ["Usuń ", ["name"]],
+  "397ed317fe839b93": "Po opublikowaniu oznaczone osoby zostaną dodane jako współpracownicy zadania.",
   "144142ac0ee6dd52": ["Odtwórz ", ["name"]],
   "d02690dfa6033e39": "Załącz ponownie",
   "96519fc477521468": "Usuń, aby wysłać",
@@ -13974,6 +13975,7 @@
   "74f2a3cac928b01b": "Pokaż wszystkie",
   "012b7628608bc604": "Brak pasujących projektów.",
   "af7eb4f9c7f0f575": "Filtry",
+  "a4d35c47d2cac78f": "Ukryj zadania według statusu",
   "08247dd39b0c85ff": "Przypisany",
   "d27f13e1e62caffb": "Nie przypisano",
   "a87212dee280b4c9": "Brak",
@@ -17976,6 +17978,7 @@
   "9e23a61b8944e29c": "No matching Asana tasks",
   "fb6cb5a31d6a5a0e": "No open tasks assigned to you",
   "10fd78264bb8eab6": "Wyczyść filtr pracujących wątków",
+  "e7080fa75f0659d1": "Pokaż wszystkie statusy",
   "fce0d31626602a1e": "Try clearing your search or project filter.",
   "3c314937520f1cfd": "Tasks assigned to you in Asana will appear here live.",
   "92a109e51e23881d": {

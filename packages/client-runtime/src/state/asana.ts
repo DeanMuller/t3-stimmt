@@ -122,6 +122,12 @@ export function createAsanaEnvironmentAtoms<R, E>(
           registry.refresh(status({ environmentId: target.environmentId, input: {} }));
         }),
     }),
+    searchUsers: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:asana:search-users",
+      tag: WS_METHODS.asanaSearchUsers,
+      staleTimeMs: 30_000,
+      idleTtlMs: 60_000,
+    }),
     postComment: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:asana:post-comment",
       tag: WS_METHODS.asanaPostComment,

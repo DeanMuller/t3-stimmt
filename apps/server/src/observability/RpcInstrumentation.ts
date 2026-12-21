@@ -200,6 +200,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.asanaSetConfig]: "issues",
   [WS_METHODS.asanaMyTasks]: "issues",
   [WS_METHODS.asanaTaskDetail]: "issues",
+  [WS_METHODS.asanaSearchUsers]: "issues",
   [WS_METHODS.asanaPostComment]: "issues",
   [WS_METHODS.sourceControlLookupRepository]: "source-control",
   [WS_METHODS.sourceControlCloneRepository]: "source-control",

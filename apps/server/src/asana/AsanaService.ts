@@ -24,6 +24,7 @@ import {
   type AsanaMyTasksResult,
   type AsanaPostCommentInput,
   type AsanaPostCommentResult,
+  type AsanaSearchUsersInput,
   type AsanaSetConfigInput,
   type AsanaSubtask,
   type AsanaTaskDetail,
@@ -64,6 +65,7 @@ const TASK_OPT_FIELDS = [
   "custom_fields.id_prefix",
   "custom_fields.representation_type",
   "custom_fields.display_value",
+  "custom_fields.enabled",
   "completed",
   "due_on",
   "modified_at",
@@ -92,7 +94,6 @@ const DETAIL_OPT_FIELDS = [
   "memberships.project.name",
   "memberships.project.color",
   "tags.color",
-  "custom_fields.enabled",
   "custom_fields.enum_value.name",
   "custom_fields.enum_value.color",
   "custom_fields.multi_enum_values.name",
@@ -153,11 +154,15 @@ const WirePerson = Schema.Struct({
   photo: WirePhoto,
 });
 
+const WireUser = Schema.Struct({
+  ...WirePerson.fields,
+  gid: Schema.String,
+  email: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const WireUsersResponse = Schema.Struct({ data: Schema.Array(WireUser) });
 const WireUserMeResponse = Schema.Struct({
   data: Schema.Struct({
-    ...WirePerson.fields,
-    gid: Schema.String,
-    email: Schema.optional(Schema.NullOr(Schema.String)),
+    ...WireUser.fields,
     workspaces: Schema.optional(Schema.Array(WireWorkspace)),
   }),
 });
@@ -245,6 +250,7 @@ const WireStoriesResponse = Schema.Struct({
 const WireStoryResponse = Schema.Struct({
   data: WireStory,
 });
+const WireAddFollowersResponse = Schema.Struct({ data: Schema.Unknown });
 
 const WireSubtask = Schema.Struct({
   gid: Schema.String,
@@ -276,6 +282,38 @@ function fail(
     detail,
     ...(cause === undefined ? {} : { cause }),
   });
+}
+
+function mapUser(raw: typeof WireUser.Type): AsanaUser {
+  return {
+    gid: raw.gid,
+    name: raw.name?.trim() || raw.email?.trim() || "Asana user",
+    email: raw.email?.trim() || null,
+    photoUrl: raw.photo?.image_60x60 ?? undefined,
+  };
+}
+
+function escapeXml(text: string) {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function commentData({ text, mentions }: AsanaPostCommentInput) {
+  if (!mentions?.length) return { text: text.trim() };
+  let html = "";
+  let cursor = 0;
+  for (const { start, name, userGid } of mentions) {
+    const label = `@${name}`;
+    if (start < cursor || !text.startsWith(label, start)) return null;
+    html += escapeXml(text.slice(cursor, start));
+    html += `<a data-asana-gid="${escapeXml(userGid)}"/>`;
+    cursor = start + label.length;
+  }
+  html += escapeXml(text.slice(cursor));
+  return { html_text: `<body>${html.trim()}</body>` };
 }
 
 function mapProject(project: typeof WireTag.Type) {
@@ -359,11 +397,20 @@ function mapWireTask(raw: typeof WireTask.Type): AsanaTaskSummary {
       customId = singleId;
     }
   }
+  const status = raw.custom_fields
+    ?.find(
+      (field) =>
+        field.enabled !== false &&
+        /^(?:task )?status$/i.test(field.name?.trim() ?? "") &&
+        field.display_value?.trim(),
+    )
+    ?.display_value?.trim();
   const assigneeSectionName = raw.assignee_section?.name?.trim() || null;
   return {
     gid: raw.gid,
     name: raw.name?.trim() || "(Untitled task)",
     customId,
+    status,
     completed: raw.completed === true,
     dueOn: raw.due_on ?? null,
     dueAt: raw.due_at ?? null,
@@ -427,6 +474,9 @@ export class AsanaService extends Context.Service<
     readonly taskDetail: (
       input: AsanaTaskDetailInput,
     ) => Effect.Effect<AsanaTaskDetail, AsanaServiceError>;
+    readonly searchUsers: (
+      input: AsanaSearchUsersInput,
+    ) => Effect.Effect<ReadonlyArray<AsanaUser>, AsanaServiceError>;
     readonly postComment: (
       input: AsanaPostCommentInput,
     ) => Effect.Effect<AsanaPostCommentResult, AsanaServiceError>;
@@ -786,12 +836,7 @@ const make = Effect.gen(function* () {
       query: { opt_fields: "gid,name,email,photo.image_60x60,workspaces.gid,workspaces.name" },
       token,
     });
-    const user: AsanaUser = {
-      gid: response.data.gid,
-      name: response.data.name?.trim() || "Asana user",
-      email: response.data.email?.trim() || null,
-      photoUrl: response.data.photo?.image_60x60 ?? undefined,
-    };
+    const user = mapUser(response.data);
     const workspaces: ReadonlyArray<AsanaWorkspace> = (response.data.workspaces ?? []).map(
       (workspace) => ({
         gid: workspace.gid,
@@ -1305,17 +1350,62 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const searchUsers: AsanaService["Service"]["searchUsers"] = Effect.fn("AsanaService.searchUsers")(
+    function* ({ workspaceGid, query }) {
+      const response = yield* send("searchUsers", WireUsersResponse, {
+        method: "GET",
+        path: `/workspaces/${encodeURIComponent(workspaceGid)}/typeahead`,
+        query: {
+          resource_type: "user",
+          query,
+          count: 6,
+          opt_fields: "gid,name,email,photo.image_60x60",
+        },
+      });
+      return response.data.map(mapUser);
+    },
+  );
+
   const postComment: AsanaService["Service"]["postComment"] = Effect.fn("AsanaService.postComment")(
     function* (input) {
+      const data = commentData(input);
+      if (data === null)
+        return yield* fail("postComment", "failed", "A mention no longer matches the comment.");
       const token = yield* requireToken("postComment");
       const encodedGid = encodeURIComponent(input.taskGid);
+      const followers = [...new Set(input.mentions?.map((mention) => mention.userGid))];
+      if (followers.length > 0) {
+        yield* send("addFollowers", WireAddFollowersResponse, {
+          method: "POST",
+          path: `/tasks/${encodedGid}/addFollowers`,
+          query: { opt_fields: "gid" },
+          body: { data: { followers } },
+          token,
+        }).pipe(
+          Effect.mapError((error) =>
+            fail("addFollowers", error.reason, `Could not add task collaborators. ${error.detail}`),
+          ),
+        );
+        // Asana needs a few seconds to register new followers for mention notifications.
+        yield* Effect.sleep("3 seconds");
+      }
       const response = yield* send("postComment", WireStoryResponse, {
         method: "POST",
         path: `/tasks/${encodedGid}/stories`,
         query: { opt_fields: STORY_OPT_FIELDS },
-        body: { data: { text: input.text } },
+        body: { data },
         token,
-      });
+      }).pipe(
+        Effect.mapError((error) =>
+          followers.length > 0
+            ? fail(
+                "postComment",
+                error.reason,
+                `Tagged people are now task collaborators. ${error.detail}`,
+              )
+            : error,
+        ),
+      );
       taskDetailCache.delete(`${token}\0${input.taskGid}`);
       return {
         comment: mapWireStory(response.data),
@@ -1329,6 +1419,7 @@ const make = Effect.gen(function* () {
     setConfig,
     myTasks,
     taskDetail,
+    searchUsers,
     postComment,
   });
 });
