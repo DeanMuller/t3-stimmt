@@ -1,9 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { asanaTaskDisplayTitle } from "@t3tools/client-runtime/asana-quick-run";
-import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -12,18 +9,16 @@ import {
   isAsanaBranchName,
   isAsanaLocalActive,
   isAsanaSitePath,
-  type AsanaSiteCheck,
   type AsanaAutoRunConfig,
   type AsanaAutoRunTask,
   type AsanaLocalAction,
   type AsanaLocalRun,
   type AsanaLocalStart,
-  type EnvironmentId,
+  type AsanaSiteCheck,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentLabel, getProviderOptionDescriptors } from "@t3tools/shared/model";
 import { Link } from "@tanstack/react-router";
 import * as Equal from "effect/Equal";
-import type { NavigateAutoRun } from "./AsanaOverview";
 import { T, useGT } from "gt-react";
 import {
   ActivityIcon,
@@ -41,7 +36,7 @@ import { useState, type ReactNode } from "react";
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useClientSettings, useMergedSettings } from "~/hooks/useSettings";
 import { getAppModelOptionsForInstance } from "~/modelSelection";
-import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "~/providerInstances";
+import { providerInstanceEntriesFor } from "~/providerInstances";
 import { getProviderModelCapabilities } from "~/providerModels";
 import { asanaEnvironment } from "~/state/asana";
 import { useQuietThreadShell } from "~/state/entities";
@@ -67,14 +62,20 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
-import { Textarea } from "../ui/textarea";
+import {
+  AsanaSiteOptions,
+  BriefField,
+  hasAvailableModel,
+  taskTitle,
+  useAsanaCommandError,
+  useAutoRun,
+  useAutoRunLabels,
+} from "./asanaAutoRunUi";
 import { resolveAsanaDefaultModelSelection } from "./useAsanaQuickRun";
-import { AsanaSiteOptions } from "./AsanaSiteOptions";
 
 interface SelectionProps {
   briefs: Record<string, string>;
   setBriefs: (v: Record<string, string>) => void;
-  environmentId: EnvironmentId;
   config: AsanaAutoRunConfig;
   projects: ReadonlyArray<EnvironmentProject>;
   tasks: ReadonlyArray<AsanaAutoRunTask>;
@@ -83,42 +84,40 @@ interface SelectionProps {
   onStarted: () => void;
 }
 
+const taskSig = (t: AsanaAutoRunTask) => [
+  t.gid,
+  t.modifiedAt,
+  t.key,
+  t.name,
+  t.status,
+  t.branch,
+  t.projectGid,
+  t.complexity,
+  asanaNeedsBrief(t),
+];
+
 export function LocalRunSelection(props: SelectionProps) {
   const [review, setReview] = useState<Pick<SelectionProps, "tasks" | "config"> | null>(null);
-  const changed =
-    !!review &&
+  const changed = Boolean(
+    review &&
     (!Equal.equals(review.config.projects, props.config.projects) ||
       !Equal.equals(review.config.modelsByComplexity, props.config.modelsByComplexity) ||
-      review.tasks.length !== props.tasks.length ||
-      review.tasks.some((task) => {
-        const current = props.tasks.find((item) => item.gid === task.gid);
-        return (
-          !current ||
-          current.modifiedAt !== task.modifiedAt ||
-          current.key !== task.key ||
-          current.name !== task.name ||
-          current.status !== task.status ||
-          current.branch !== task.branch ||
-          current.projectGid !== task.projectGid ||
-          current.complexity !== task.complexity ||
-          asanaNeedsBrief(current) !== asanaNeedsBrief(task)
-        );
-      }));
+      !Equal.equals(review.tasks.map(taskSig), props.tasks.map(taskSig))),
+  );
   return (
     <Dialog
-      open={!!review}
+      open={Boolean(review)}
       onOpenChange={(open) => setReview(open ? { tasks: props.tasks, config: props.config } : null)}
     >
       <DialogTrigger render={<Button size="sm" disabled={props.disabled || !props.tasks.length} />}>
         <T>Review selection</T>
         <ChevronRightIcon />
       </DialogTrigger>
-      {review ? (
+      {review && (
         <LaunchDialog
           {...props}
           {...review}
           changed={changed}
-
           onRefresh={
             props.tasks.length
               ? () => setReview({ tasks: props.tasks, config: props.config })
@@ -129,83 +128,79 @@ export function LocalRunSelection(props: SelectionProps) {
             props.onStarted();
           }}
         />
-      ) : null}
+      )}
     </Dialog>
   );
 }
 
-function LaunchDialog({
-  environmentId,
-  config,
-  projects,
-  tasks,
-  scanAt,
-  disabled,
-  changed,
-  briefs,
-  setBriefs,
-  onRefresh,
-  onStarted,
-}: SelectionProps & {
-  changed: boolean;
-  onRefresh: (() => void) | undefined;
-}) {
+function LaunchDialog(
+  p: SelectionProps & { changed: boolean; onRefresh: (() => void) | undefined },
+) {
   const gt = useGT();
+  const { environmentId } = useAutoRun();
+  const { complexity: levels } = useAutoRunLabels();
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const serverSettings =
     useAtomValue(serverEnvironment.settingsValueAtom(environmentId)) ?? DEFAULT_SERVER_SETTINGS;
   const settings = useMergedSettings(serverSettings);
   const start = useAtomCommand(asanaEnvironment.startLocal, { reportFailure: false });
+  const { busy, error, setError, run: runStart } = useAsanaCommandError();
   const [bases, setBases] = useState<Record<string, string>>({});
   const [sites, setSites] = useState<Record<string, AsanaSiteCheck | undefined>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const levels = { low: gt`Low`, medium: gt`Medium`, high: gt`High`, unclear: gt`Unclear` };
-  const items = tasks.map((task) => {
-    const mapping = config.projects.find((p) => p.gid === task.projectGid);
-    const project = projects.find((p) => p.id === mapping?.projectId) ?? null;
+
+  const configByGid = new Map(p.config.projects.map((c) => [c.gid, c]));
+  const projectById = new Map(p.projects.map((c) => [c.id, c]));
+  const items = p.tasks.map((task) => {
+    const mapping = configByGid.get(task.projectGid);
+    const project = (mapping ? projectById.get(mapping.projectId) : undefined) ?? null;
     const site = Object.hasOwn(sites, task.gid) ? sites[task.gid] : mapping?.site;
-    const override = asanaRunModel(config, task.complexity);
-    const selection =
-      override ??
-      resolveAsanaDefaultModelSelection({
-        project,
-        providers,
-        serverSettings,
-      });
-    const provider = providerInstanceEntriesFor(
-      providers,
-      serverSettings,
-      project?.id ?? null,
-    ).find((entry) => entry.instanceId === selection?.instanceId);
+    const override = asanaRunModel(p.config, task.complexity);
+    const sel =
+      override ?? resolveAsanaDefaultModelSelection({ project, providers, serverSettings });
+    const prov = providerInstanceEntriesFor(providers, serverSettings, project?.id ?? null).find(
+      (e) => e.instanceId === sel?.instanceId,
+    );
     const modelSelection =
       override &&
-      (!provider ||
-        !isProviderInstancePickerReady(provider) ||
-        !getAppModelOptionsForInstance(settings, provider, override.model, {
-          keepHiddenSelection: true,
-        }).some((option) => option.slug === override.model && !option.isUnavailable))
+      !hasAvailableModel(
+        prov,
+        prov
+          ? getAppModelOptionsForInstance(settings, prov, override.model, {
+              keepHiddenSelection: true,
+            })
+          : undefined,
+        override.model,
+      )
         ? null
-        : selection;
+        : sel;
     const effort =
-      modelSelection && provider
+      modelSelection && prov
         ? getProviderOptionCurrentLabel(
             getProviderOptionDescriptors({
               caps: getProviderModelCapabilities(
-                provider.models,
+                prov.models,
                 modelSelection.model,
-                provider.driverKind,
+                prov.driverKind,
               ),
               selections: modelSelection.options,
             }).find(isReasoningControl),
             modelSelection,
           )
         : undefined;
-    const fixedBase = !!mapping?.staging;
+    const fixedBase = Boolean(mapping?.staging);
     const baseRef = fixedBase ? "master" : (bases[task.gid] ?? "master");
-    const brief = briefs[task.gid] ?? "";
-    return { task, project, modelSelection, effort, baseRef, fixedBase, brief, site };
+    return {
+      task,
+      project,
+      modelSelection,
+      effort,
+      baseRef,
+      fixedBase,
+      brief: p.briefs[task.gid] ?? "",
+      site,
+    };
   });
+
   const requests: AsanaLocalStart["tasks"] = items.flatMap(
     ({ task, project, modelSelection, baseRef, brief, site }) =>
       project &&
@@ -234,27 +229,24 @@ function LaunchDialog({
     asanaEnvironment.startLocal.permissionAtom(environmentId, { tasks: requests }),
   );
   const submit = async () => {
-    setBusy(true);
-    setError(null);
-    const result = await start({
-      environmentId,
-      input: {
-        userGid: config.userGid,
-        workspaceGid: config.workspaceGid,
-        scanAt,
-        tasks: requests,
-      },
-    });
-    setBusy(false);
-    if (result._tag === "Failure")
-      setError(asanaErrorMessage(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
-    else onStarted();
+    const ok = await runStart(() =>
+      start({
+        environmentId,
+        input: {
+          userGid: p.config.userGid,
+          workspaceGid: p.config.workspaceGid,
+          scanAt: p.scanAt,
+          tasks: requests,
+        },
+      }),
+    );
+    if (ok) p.onStarted();
   };
   return (
     <DialogPopup className="max-w-2xl">
       <DialogHeader>
         <DialogTitle>
-          <T>Review selection</T> · {tasks.length}
+          <T>Review selection</T> · {p.tasks.length}
         </DialogTitle>
         <DialogDescription>
           <T>
@@ -276,12 +268,10 @@ function LaunchDialog({
                     </Badge>
                     <span className="truncate">{project?.title}</span>
                   </div>
-                  <p className="wrap-anywhere text-sm font-medium">
-                    {asanaTaskDisplayTitle({ name: task.name, customId: task.key }, task.key)}
-                  </p>
-                  {task.explanation ? (
+                  <p className="wrap-anywhere text-sm font-medium">{taskTitle(task)}</p>
+                  {task.explanation && (
                     <p className="text-xs text-muted-foreground">{task.explanation}</p>
-                  ) : null}
+                  )}
                 </div>
                 <div className="flex flex-wrap items-end gap-3">
                   <label className="w-36 space-y-1 text-xs">
@@ -292,9 +282,7 @@ function LaunchDialog({
                       value={baseRef}
                       readOnly={fixedBase}
                       aria-invalid={!isAsanaBranchName(baseRef)}
-                      onChange={(event) =>
-                        setBases({ ...bases, [task.gid]: event.currentTarget.value })
-                      }
+                      onChange={(e) => setBases({ ...bases, [task.gid]: e.currentTarget.value })}
                     />
                   </label>
                   <div className="min-w-40 flex-1 space-y-1 text-xs">
@@ -305,40 +293,25 @@ function LaunchDialog({
                     </code>
                   </div>
                 </div>
-                {fixedBase ? (
+                {fixedBase && (
                   <p className="text-xs text-muted-foreground">
                     <T>Staging requires a branch based on master.</T>
                   </p>
-                ) : null}
-                <label className="block space-y-1 text-xs">
-                  {asanaNeedsBrief(task)
-                    ? gt`Clarify the scope to continue`
-                    : gt`Instructions (optional)`}
-                  <Textarea
-                    size="sm"
-                    rows={2}
-                    maxLength={2000}
-                    value={brief}
-                    placeholder={gt`Describe the change and how to verify it.`}
-                    onChange={(event) =>
-                      setBriefs({ ...briefs, [task.gid]: event.currentTarget.value })
-                    }
-                  />
-                </label>
+                )}
+                <BriefField
+                  task={task}
+                  value={brief}
+                  onChange={(v) => p.setBriefs({ ...p.briefs, [task.gid]: v })}
+                />
                 <AsanaSiteOptions
                   site={site}
-                  onChange={(value) => setSites({ ...sites, [task.gid]: value })}
+                  onChange={(v) => setSites({ ...sites, [task.gid]: v })}
                 />
-                <div className="text-xs text-muted-foreground">
-                  {modelSelection ? (
-                    <>
-                      {modelSelection.instanceId} · {modelSelection.model}
-                      {effort ? <> · {effort}</> : null}
-                    </>
-                  ) : (
-                    gt`Model unavailable`
-                  )}
-                </div>
+                <p className="text-xs text-muted-foreground">
+                  {modelSelection
+                    ? `${modelSelection.instanceId} · ${modelSelection.model}${effort ? ` · ${effort}` : ""}`
+                    : gt`Model unavailable`}
+                </p>
               </div>
             ),
           )}
@@ -346,7 +319,7 @@ function LaunchDialog({
         <p className="mt-4 text-xs text-muted-foreground">
           <T>Model usage charges may apply. No push, deployment, PR or Asana comment.</T>
         </p>
-        {changed ? (
+        {p.changed ? (
           <div role="alert" className="mt-2 space-y-2 text-sm text-warning-foreground">
             <p>
               <T>
@@ -354,7 +327,7 @@ function LaunchDialog({
                 are kept.
               </T>
             </p>
-            {onRefresh ? (
+            {p.onRefresh && (
               <Button
                 size="sm"
                 variant="outline"
@@ -362,12 +335,12 @@ function LaunchDialog({
                   setBases({});
                   setSites({});
                   setError(null);
-                  onRefresh();
+                  p.onRefresh?.();
                 }}
               >
                 <T>Review latest tasks</T>
               </Button>
-            ) : null}
+            )}
           </div>
         ) : error ? (
           <p role="alert" className="mt-2 text-sm text-destructive">
@@ -382,11 +355,11 @@ function LaunchDialog({
         <Button
           disabled={
             busy ||
-            disabled ||
-            changed ||
+            p.disabled ||
+            p.changed ||
             !permitted ||
-            !tasks.length ||
-            requests.length !== tasks.length
+            !p.tasks.length ||
+            requests.length !== p.tasks.length
           }
           onClick={() => void submit()}
         >
@@ -398,10 +371,16 @@ function LaunchDialog({
   );
 }
 
-interface RunProps {
-  environmentId: EnvironmentId;
-  run: AsanaLocalRun;
-}
+const RUN_BADGE = {
+  preparing: "info",
+  running: "info",
+  verifying: "info",
+  review: "success",
+  approved: "success",
+  failed: "error",
+  blocked: "warning",
+  stopped: "secondary",
+} as const;
 
 function RunBadge({ run }: { run: AsanaLocalRun }) {
   const gt = useGT();
@@ -415,54 +394,32 @@ function RunBadge({ run }: { run: AsanaLocalRun }) {
     stopped: gt`Stopped`,
     blocked: gt`Check required`,
   };
-  return (
-    <Badge
-      variant={
-        isAsanaLocalActive(run)
-          ? "info"
-          : run.status === "review" || run.status === "approved"
-            ? "success"
-            : run.status === "failed"
-              ? "error"
-              : run.status === "blocked"
-                ? "warning"
-                : "secondary"
-      }
-    >
-      {labels[run.status]}
-    </Badge>
-  );
+  return <Badge variant={RUN_BADGE[run.status]}>{labels[run.status]}</Badge>;
 }
 
 export function LocalRunHistory({
-  environmentId,
   runs,
   selected,
-  navigate,
   onCheck,
 }: {
-  environmentId: EnvironmentId;
   runs: ReadonlyArray<AsanaLocalRun>;
   selected: string | undefined;
-  navigate: NavigateAutoRun;
   onCheck?: ((run: AsanaLocalRun) => void) | undefined;
 }) {
   const gt = useGT();
+  const { navigate } = useAutoRun();
   const format = useClientSettings((s) => s.timestampFormat);
   const [expanded, setExpanded] = useState(false);
-
-  const current = runs.find((run) => run.threadId === selected);
+  const current = selected ? runs.find((run) => run.threadId === selected) : undefined;
   if (current)
     return (
       <RunDetail
         key={current.threadId}
-        environmentId={environmentId}
         run={current}
-        navigate={navigate}
         onCheck={onCheck ? () => onCheck(current) : undefined}
       />
     );
-  const sorted = [...runs].sort(
+  const sorted = runs.toSorted(
     (a, b) => Number(isAsanaLocalActive(b)) - Number(isAsanaLocalActive(a)),
   );
   return (
@@ -473,23 +430,23 @@ export function LocalRunHistory({
           <T>Local runs</T>
           <Badge variant="secondary">{runs.length}</Badge>
         </h3>
-        {runs.length > 3 ? (
+        {runs.length > 3 && (
           <InlineButton onClick={() => setExpanded(!expanded)}>
             {expanded ? gt`Show less` : gt`Show all`}
           </InlineButton>
-        ) : null}
+        )}
       </div>
       <div className="divide-y overflow-hidden rounded-xl border bg-card">
         {sorted.slice(0, expanded ? undefined : 3).map((run) => (
           <button
-            type="button"
             key={run.threadId}
+            type="button"
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-3 text-left hover:bg-accent/50 focus-visible:outline-ring"
             onClick={() => navigate({ tab: "local", id: run.threadId })}
           >
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-medium">
-                {run.key} · {asanaTaskDisplayTitle({ name: run.name, customId: run.key }, run.key)}
+                {run.key} · {taskTitle(run)}
               </div>
               <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                 <GitBranchIcon className="size-3.5 shrink-0" />
@@ -508,9 +465,9 @@ export function LocalRunHistory({
   );
 }
 
-function RunDiff({ environmentId, run }: RunProps) {
-  const shell = useQuietThreadShell(scopeThreadRef(environmentId, run.threadId));
-  const cwd = shell?.worktreePath;
+function RunDiff({ run }: { run: AsanaLocalRun }) {
+  const { environmentId } = useAutoRun();
+  const cwd = useQuietThreadShell(scopeThreadRef(environmentId, run.threadId))?.worktreePath;
   const preview = useEnvironmentQuery(
     cwd
       ? reviewEnvironment.diffPreview({ environmentId, input: { cwd, sourceKind: "working-tree" } })
@@ -518,13 +475,27 @@ function RunDiff({ environmentId, run }: RunProps) {
   );
   if (cwd && !preview.error && (!preview.data || preview.data.incomplete))
     return <Skeleton className="mt-2 h-16 w-full" />;
-  const diff = preview.data?.sources.map((source) => source.diff).join("\n");
-  const lines = diff ? Array.from(diff.slice(0, 50000).matchAll(/^.*$/gm)).slice(0, 501) : [];
+  const diff = preview.data?.sources.map((s) => s.diff).join("\n");
+  const lines: Array<{ offset: number; line: string }> = [];
+  let truncated = false;
+  if (diff) {
+    const slice = diff.slice(0, 50000);
+    for (let pos = 0; pos <= slice.length;) {
+      if (lines.length === 500) {
+        truncated = true;
+        break;
+      }
+      const next = slice.indexOf("\n", pos);
+      lines.push({ offset: pos, line: slice.slice(pos, next === -1 ? slice.length : next) });
+      if (next === -1) break;
+      pos = next + 1;
+    }
+  }
   return (
     <div className="mt-2">
-      {diff ? (
+      {diff && (
         <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs leading-5">
-          {lines.slice(0, 500).map(({ 0: line, index: offset }) => (
+          {lines.map(({ offset, line }) => (
             <span
               key={offset}
               className={
@@ -541,15 +512,15 @@ function RunDiff({ environmentId, run }: RunProps) {
             </span>
           ))}
         </pre>
-      ) : null}
-      {!diff ||
-      lines.length > 500 ||
-      diff.length > 50000 ||
-      preview.data?.sources.some((source) => source.truncated) ? (
+      )}
+      {(!diff ||
+        truncated ||
+        diff.length > 50000 ||
+        preview.data?.sources.some((s) => s.truncated)) && (
         <div className="text-xs text-muted-foreground">
           <T>Open the thread for the full diff.</T>
         </div>
-      ) : null}
+      )}
     </div>
   );
 }
@@ -583,123 +554,17 @@ export function RunFiles({
               {file}
             </div>
           ))}
-          {run.fileCount > run.files.length ? (
-            <span>+{run.fileCount - run.files.length}</span>
-          ) : null}
+          {run.fileCount > run.files.length && <span>+{run.fileCount - run.files.length}</span>}
         </div>
       </CollapsiblePanel>
     </Collapsible>
   );
 }
-type EvidenceRun = Pick<AsanaLocalRun, "threadId" | "branch" | "site" | "check" | "evidence">;
-export function RunEvidence({
-  environmentId,
-  run,
-  removed = true,
-}: {
-  removed?: boolean;
-  environmentId: EnvironmentId;
-  run: EvidenceRun;
-}) {
-  const gt = useGT();
-  return run.evidence ? (
-    <div className="space-y-2">
-      <h4 className="flex items-center gap-2 font-medium">
-        <MonitorCheckIcon className="size-4 text-success" />
-        {run.evidence.flow
-          ? run.site?.kind === "magento"
-            ? gt`Magento cart passed`
-            : gt`Craft CMS navigation passed`
-          : gt`Playwright passed`}
-      </h4>
-      <p className="wrap-anywhere text-xs text-muted-foreground">
-        {run.evidence.flow ? (
-          <>
-            {run.evidence.flow.path}
-            {run.site?.expected ? " · “" + run.site.expected + "”" : ""}
-            {removed ? (
-              <>
-                {" "}
-                · <T>Temporary site removed</T>
-              </>
-            ) : null}
-          </>
-        ) : run.check ? (
-          <>
-            {run.check.url} · “{run.check.expected}”
-          </>
-        ) : null}
-      </p>
-      {run.evidence.flow?.differentLock ? (
-        <p className="text-xs text-warning-foreground">
-          <T>
-            The installed project dependencies were used. The worktree has a different Composer
-            lockfile.
-          </T>
-        </p>
-      ) : null}
-      {run.evidence.flow?.missingImages ? (
-        <p className="text-xs text-warning-foreground">
-          <T>Some images failed to load in the isolated site. Review the screenshots.</T>
-        </p>
-      ) : null}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[2fr_1fr]">
-        <Capture
-          run={run}
-          environmentId={environmentId}
-          path={run.evidence.desktop}
-          label={gt`Desktop` + " · 1440 × 900"}
-        />
-        <Capture
-          run={run}
-          environmentId={environmentId}
-          path={run.evidence.mobile}
-          label={gt`Mobile` + " · 390 × 844"}
-        />
-      </div>
-      {run.evidence.flow ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-[2fr_1fr]">
-          <Capture
-            run={run}
-            environmentId={environmentId}
-            path={run.evidence.flow.desktop}
-            label={
-              run.site?.kind === "magento" ? gt`Guest cart · Desktop` : gt`Linked page · Desktop`
-            }
-          />
-          <Capture
-            run={run}
-            environmentId={environmentId}
-            path={run.evidence.flow.mobile}
-            label={
-              run.site?.kind === "magento" ? gt`Guest cart · Mobile` : gt`Linked page · Mobile`
-            }
-          />
-          {run.evidence.flow.unavailable ? (
-            <Capture
-              run={run}
-              environmentId={environmentId}
-              path={run.evidence.flow.unavailable}
-              label={gt`Out of stock`}
-            />
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  ) : null;
-}
 
-export function Capture({
-  environmentId,
-  run,
-  path,
-  label,
-}: {
-  path: string;
-  label: string;
-  environmentId: EnvironmentId;
-  run: EvidenceRun;
-}) {
+type EvidenceRun = Pick<AsanaLocalRun, "threadId" | "branch" | "site" | "check" | "evidence">;
+
+export function Capture({ run, path, label }: { path: string; label: string; run: EvidenceRun }) {
+  const { environmentId } = useAutoRun();
   const asset = useAssetUrlState(environmentId, {
     _tag: "media-file",
     threadId: run.threadId,
@@ -727,34 +592,99 @@ export function Capture({
           <DialogDescription>{run.branch}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {asset._tag === "Success" ? (
+          {asset._tag === "Success" && (
             <img
               className="mx-auto max-h-[72vh] max-w-full object-contain"
               src={asset.url}
               alt={label}
             />
-          ) : null}
+          )}
         </DialogPanel>
       </DialogPopup>
     </Dialog>
   );
 }
 
-function RunDetail({
-  navigate,
-  environmentId,
-  run,
-  onCheck,
-}: RunProps & { navigate: NavigateAutoRun; onCheck?: (() => void) | undefined }) {
+export function RunEvidence({ run, removed = true }: { removed?: boolean; run: EvidenceRun }) {
   const gt = useGT();
+  if (!run.evidence) return null;
+  const { flow } = run.evidence;
+  const magento = run.site?.kind === "magento";
+  return (
+    <div className="space-y-2">
+      <h4 className="flex items-center gap-2 font-medium">
+        <MonitorCheckIcon className="size-4 text-success" />
+        {flow
+          ? magento
+            ? gt`Magento cart passed`
+            : gt`Craft CMS navigation passed`
+          : gt`Playwright passed`}
+      </h4>
+      <p className="wrap-anywhere text-xs text-muted-foreground">
+        {flow ? (
+          <>
+            {flow.path}
+            {run.site?.expected ? ` · “${run.site.expected}”` : ""}
+            {removed && (
+              <>
+                {" "}
+                · <T>Temporary site removed</T>
+              </>
+            )}
+          </>
+        ) : run.check ? (
+          `${run.check.url} · “${run.check.expected}”`
+        ) : null}
+      </p>
+      {flow?.differentLock && (
+        <p className="text-xs text-warning-foreground">
+          <T>
+            The installed project dependencies were used. The worktree has a different Composer
+            lockfile.
+          </T>
+        </p>
+      )}
+      {flow?.missingImages && (
+        <p className="text-xs text-warning-foreground">
+          <T>Some images failed to load in the isolated site. Review the screenshots.</T>
+        </p>
+      )}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[2fr_1fr]">
+        <Capture run={run} path={run.evidence.desktop} label={`${gt`Desktop`} · 1440 × 900`} />
+        <Capture run={run} path={run.evidence.mobile} label={`${gt`Mobile`} · 390 × 844`} />
+      </div>
+      {flow && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-[2fr_1fr]">
+          <Capture
+            run={run}
+            path={flow.desktop}
+            label={magento ? gt`Guest cart · Desktop` : gt`Linked page · Desktop`}
+          />
+          <Capture
+            run={run}
+            path={flow.mobile}
+            label={magento ? gt`Guest cart · Mobile` : gt`Linked page · Mobile`}
+          />
+          {flow.unavailable && (
+            <Capture run={run} path={flow.unavailable} label={gt`Out of stock`} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RunDetail({ run, onCheck }: { run: AsanaLocalRun; onCheck?: (() => void) | undefined }) {
+  const gt = useGT();
+  const { environmentId, navigate } = useAutoRun();
+  const { problems: shared } = useAutoRunLabels();
   const command = useAtomCommand(asanaEnvironment.localAction, { reportFailure: false });
+  const { busy, error, setError, run: runAction } = useAsanaCommandError();
   const allowed = useAtomValue(
     asanaEnvironment.localAction.permissionAtom(environmentId, {
       action: run.status === "running" ? "stop" : "verify",
     }),
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [showDiff, setShowDiff] = useState(false);
   const [editing, setEditing] = useState(false);
   const [site, setSite] = useState(run.site);
@@ -765,41 +695,38 @@ function RunDetail({
   const [expected, setExpected] = useState<string>();
   const pageUrl = url ?? run.check?.url ?? "";
   const visible = expected ?? run.check?.expected ?? "";
-  const problems = {
+  const problems: Record<NonNullable<AsanaLocalRun["problem"]>, string> = {
     launch: gt`Could not start the thread. Check the project and base branch.`,
     agent: gt`Open the thread to inspect the failed run.`,
-    workspace: gt`Could not verify the worktree and branch.`,
+    workspace: shared.workspace,
     empty: gt`No local changes found.`,
     check: gt`Start the worktree’s dev server and enter the page to check.`,
     playwright: gt`Playwright could not confirm the text on both screens. Check the server, URL and text, then retry.`,
     changed: gt`Files changed. Verify again before approval.`,
-    ddev: gt`Check Docker, the stopped DDEV project, its local images and its MySQL volume.`,
-    setup: gt`Could not prepare the isolated site. Check dependencies, the database and the page path.`,
-    functional: gt`The site check failed. Check the page, expected text and local assets, then retry.`,
+    ddev: shared.ddev,
+    setup: shared.setup,
+    functional: shared.functional,
     cleanup: gt`Could not remove the isolated site. Check Docker and retry verification.`,
   };
   const submit = async (action: AsanaLocalAction["action"]) => {
-    setBusy(true);
-    setError(null);
-    const result = await command({
-      environmentId,
-      input: {
-        action,
-        userGid: run.userGid,
-        workspaceGid: run.workspaceGid,
-        threadId: run.threadId,
-        updatedAt: run.updatedAt,
-        ...(action === "verify"
-          ? site
-            ? { site }
-            : { check: { url: pageUrl.trim(), expected: visible.trim() } }
-          : {}),
-      },
-    });
-    setBusy(false);
-    if (result._tag === "Failure")
-      setError(asanaErrorMessage(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
-    else setEditing(false);
+    const ok = await runAction(() =>
+      command({
+        environmentId,
+        input: {
+          action,
+          userGid: run.userGid,
+          workspaceGid: run.workspaceGid,
+          threadId: run.threadId,
+          updatedAt: run.updatedAt,
+          ...(action === "verify"
+            ? site
+              ? { site }
+              : { check: { url: pageUrl.trim(), expected: visible.trim() } }
+            : {}),
+        },
+      }),
+    );
+    if (ok) setEditing(false);
   };
   const verifying =
     allowed &&
@@ -816,138 +743,125 @@ function RunDetail({
       <div className="divide-y rounded-xl border bg-card">
         <div className="space-y-1 px-4 py-3">
           <h3 className="wrap-anywhere text-base font-semibold">
-            {run.key} · {asanaTaskDisplayTitle({ name: run.name, customId: run.key }, run.key)}
+            {run.key} · {taskTitle(run)}
           </h3>
           <code className="break-all text-xs text-muted-foreground">
             {run.baseRef} → {run.branch}
           </code>
         </div>
-        <div className="p-4">
-          <div className="space-y-4 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <RunBadge run={run} />
-              {run.runId ? (
-                <InlineButton
-                  render={
-                    <Link
-                      to="/$environmentId/$threadId"
-                      params={buildThreadRouteParams(scopeThreadRef(environmentId, run.threadId))}
-                    />
-                  }
-                >
-                  <T>Open thread</T>
-                  <ArrowUpRightIcon className="size-3.5" />
-                </InlineButton>
-              ) : null}
-            </div>
-            {run.status === "verifying" && run.site ? (
-              <p role="status" className="text-muted-foreground">
-                <T>
-                  Preparing and testing a temporary site. Large databases can take several minutes.
-                </T>
-              </p>
-            ) : isAsanaLocalActive(run) ? (
-              <p className="text-muted-foreground">
-                <T>Follow progress and respond to approval requests in the thread.</T>
-              </p>
-            ) : null}
-            {run.status === "running" || run.status === "stopped" ? (
-              <p className="text-xs text-muted-foreground">
-                <T>Stopping keeps the worktree and its changes.</T>
-              </p>
-            ) : null}
-            {run.problem ? (
-              <p role="status" className="text-muted-foreground">
-                {problems[run.problem]}
-              </p>
-            ) : null}
-
-            {run.fileCount ? (
-              <RunFiles run={run}>
-                <InlineButton
-                  tone="muted"
-                  touchTarget="padded"
-                  aria-expanded={showDiff}
-                  onClick={() => setShowDiff(!showDiff)}
-                >
-                  {showDiff ? gt`Hide diff` : gt`View diff`}
-                </InlineButton>
-
-                {onCheck && run.evidence && !verifying ? (
-                  <span className="ms-auto">
-                    <InlineButton
-                      tone="muted"
-                      touchTarget="padded"
-                      disabled={busy}
-                      onClick={onCheck}
-                    >
-                      <T>Check conflicts</T>
-                    </InlineButton>
-                  </span>
-                ) : null}
-              </RunFiles>
-            ) : null}
-            {showDiff && run.fileCount ? (
-              <RunDiff key={run.updatedAt} environmentId={environmentId} run={run} />
-            ) : null}
-            <RunEvidence run={run} environmentId={environmentId} />
-            {verifying ? (
-              <div className="space-y-3 border-t pt-3">
-                <AsanaSiteOptions site={site} onChange={setSite} />
-                {!site ? (
-                  <>
-                    <label className="block space-y-1 text-xs">
-                      <T>Local page URL</T>
-                      <Input
-                        type="url"
-                        size="sm"
-                        value={pageUrl}
-                        maxLength={1024}
-                        onChange={(event) => setUrl(event.currentTarget.value)}
-                        placeholder="http://127.0.0.1:3000/"
-                      />
-                    </label>
-                    <label className="block space-y-1 text-xs">
-                      <T>Text visible on desktop and mobile</T>
-                      <Input
-                        size="sm"
-                        maxLength={300}
-                        value={visible}
-                        onChange={(event) => setExpected(event.currentTarget.value)}
-                      />
-                    </label>
-                  </>
-                ) : null}
-              </div>
-            ) : null}
-            {run.evidence && !run.site && !verifying ? (
-              <p className="text-xs text-muted-foreground">
-                <T>
-                  Local review only. Choose Magento or Craft CMS to include this task in a batch.
-                </T>
-              </p>
-            ) : run.evidence ? (
-              <p className="text-xs text-muted-foreground">
-                <T>Approval records this version locally. Nothing is merged or deployed.</T>
-              </p>
-            ) : null}
-            {error ? (
-              <p role="alert" className="text-destructive">
-                {error}
-              </p>
-            ) : null}
+        <div className="space-y-4 p-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <RunBadge run={run} />
+            {run.runId && (
+              <InlineButton
+                render={
+                  <Link
+                    to="/$environmentId/$threadId"
+                    params={buildThreadRouteParams(scopeThreadRef(environmentId, run.threadId))}
+                  />
+                }
+              >
+                <T>Open thread</T>
+                <ArrowUpRightIcon className="size-3.5" />
+              </InlineButton>
+            )}
           </div>
+          {run.status === "verifying" && run.site ? (
+            <p role="status" className="text-muted-foreground">
+              <T>
+                Preparing and testing a temporary site. Large databases can take several minutes.
+              </T>
+            </p>
+          ) : isAsanaLocalActive(run) ? (
+            <p className="text-muted-foreground">
+              <T>Follow progress and respond to approval requests in the thread.</T>
+            </p>
+          ) : null}
+          {(run.status === "running" || run.status === "stopped") && (
+            <p className="text-xs text-muted-foreground">
+              <T>Stopping keeps the worktree and its changes.</T>
+            </p>
+          )}
+          {run.problem && (
+            <p role="status" className="text-muted-foreground">
+              {problems[run.problem]}
+            </p>
+          )}
+          {run.fileCount > 0 && (
+            <RunFiles run={run}>
+              <InlineButton
+                tone="muted"
+                touchTarget="padded"
+                aria-expanded={showDiff}
+                onClick={() => setShowDiff(!showDiff)}
+              >
+                {showDiff ? gt`Hide diff` : gt`View diff`}
+              </InlineButton>
+              {onCheck && run.evidence && !verifying && (
+                <span className="ms-auto">
+                  <InlineButton tone="muted" touchTarget="padded" disabled={busy} onClick={onCheck}>
+                    <T>Check conflicts</T>
+                  </InlineButton>
+                </span>
+              )}
+            </RunFiles>
+          )}
+          {showDiff && run.fileCount > 0 && <RunDiff key={run.updatedAt} run={run} />}
+          <RunEvidence run={run} />
+          {verifying && (
+            <div className="space-y-3 border-t pt-3">
+              <AsanaSiteOptions site={site} onChange={setSite} />
+              {!site && (
+                <>
+                  <label className="block space-y-1 text-xs">
+                    <T>Local page URL</T>
+                    <Input
+                      type="url"
+                      size="sm"
+                      value={pageUrl}
+                      maxLength={1024}
+                      onChange={(e) => setUrl(e.currentTarget.value)}
+                      placeholder="http://127.0.0.1:3000/"
+                    />
+                  </label>
+                  <label className="block space-y-1 text-xs">
+                    <T>Text visible on desktop and mobile</T>
+                    <Input
+                      size="sm"
+                      maxLength={300}
+                      value={visible}
+                      onChange={(e) => setExpected(e.currentTarget.value)}
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+          )}
+          {run.evidence && !run.site && !verifying ? (
+            <p className="text-xs text-muted-foreground">
+              <T>Local review only. Choose Magento or Craft CMS to include this task in a batch.</T>
+            </p>
+          ) : run.evidence ? (
+            <p className="text-xs text-muted-foreground">
+              <T>Approval records this version locally. Nothing is merged or deployed.</T>
+            </p>
+          ) : null}
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 p-4 empty:hidden">
-          {allowed && run.status === "running" ? (
+          {allowed && run.status === "running" && (
             <Button variant="destructive" disabled={busy} onClick={() => void submit("stop")}>
               <SquareIcon />
               <T>Stop run</T>
             </Button>
-          ) : null}
-          {verifying ? (
+          )}
+          {verifying && (
             <>
-              {run.evidence ? (
+              {run.evidence && (
                 <Button
                   variant="outline"
                   disabled={busy}
@@ -961,7 +875,7 @@ function RunDetail({
                 >
                   <T>Cancel</T>
                 </Button>
-              ) : null}
+              )}
               <Button
                 disabled={
                   busy ||
@@ -974,8 +888,8 @@ function RunDetail({
                 <T>Verify locally</T>
               </Button>
             </>
-          ) : null}
-          {allowed && run.status === "review" && !verifying ? (
+          )}
+          {allowed && run.status === "review" && !verifying && (
             <>
               <Button
                 variant={run.site ? "outline" : "default"}
@@ -984,29 +898,29 @@ function RunDetail({
               >
                 {run.site ? gt`Verify again` : gt`Verify for batch`}
               </Button>
-              {run.site ? (
+              {run.site && (
                 <Button disabled={busy} onClick={() => void submit("approve")}>
                   <CheckIcon />
                   <T>Approve for batch</T>
                 </Button>
-              ) : null}
+              )}
             </>
-          ) : null}
-          {run.status === "approved" ? (
+          )}
+          {run.status === "approved" && (
             <>
-              {allowed ? (
+              {allowed && (
                 <Button variant="outline" disabled={busy} onClick={() => void submit("revoke")}>
                   <T>Undo approval</T>
                 </Button>
-              ) : null}
-              {run.site ? (
+              )}
+              {run.site && (
                 <Button disabled={busy} onClick={() => navigate({ tab: "batches" })}>
                   <T>Review batch</T>
                   <ChevronRightIcon />
                 </Button>
-              ) : null}
+              )}
             </>
-          ) : null}
+          )}
         </div>
       </div>
     </section>

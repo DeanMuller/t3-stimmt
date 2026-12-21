@@ -1,26 +1,31 @@
-import type { AsanaSiteCheck } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import type { AsanaLocalCheck, AsanaSiteCheck } from "@t3tools/contracts";
 
 export interface StagingBrowser {
   origin: string;
   credentials?: { username: string; password: string } | undefined;
 }
 
-const encodeSiteInput = Schema.encodeSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      kind: Schema.String,
-      path: Schema.String,
-      expected: Schema.String,
-      port: Schema.Number,
-      unavailable: Schema.String,
-      origin: Schema.String,
-      credentials: Schema.optional(
-        Schema.Struct({ username: Schema.String, password: Schema.String }),
-      ),
-    }),
-  ),
-);
+export const pageBrowserCheck = (check: AsanaLocalCheck) => `async page => {
+  const {url,expected}=${JSON.stringify(check)},origin=new URL(url).origin,ctx=page.context();
+  await ctx.route("**/*",async route=>{
+    if(new URL(route.request().url()).origin!==origin||!["GET","HEAD"].includes(route.request().method()))return route.abort();
+    const r=await route.fetch({maxRedirects:0,timeout:10000});
+    return r.status()>=300&&r.status()<400?route.abort():route.fulfill({response:r});
+  });
+  await ctx.routeWebSocket("**/*",s=>s.close());
+  const shot=async(tab,width,height,file)=>{
+    await tab.setViewportSize({width,height});
+    const res=await tab.goto(url,{waitUntil:"domcontentloaded",timeout:10000});
+    if(!res?.ok()||new URL(tab.url()).origin!==origin)throw Error("Page unavailable");
+    const m=tab.getByText(expected,{exact:false}).filter({visible:true}).first();
+    await m.waitFor({state:"visible",timeout:5000});await m.scrollIntoViewIfNeeded({timeout:5000});
+    await tab.screenshot({path:file,animations:"disabled",timeout:5000});
+  };
+  const mTab=await ctx.newPage();
+  try{await Promise.all([shot(page,1440,900,"desktop.png"),shot(mTab,390,844,"mobile.png")]);}
+  finally{await mTab.close();}
+  return "asana-check-passed";
+}`;
 
 export function siteBrowserCheck(
   site: AsanaSiteCheck,
@@ -28,7 +33,7 @@ export function siteBrowserCheck(
   unavailable: string,
   remote?: StagingBrowser,
 ) {
-  const payload = encodeSiteInput({
+  const payload = JSON.stringify({
     ...site,
     port,
     unavailable,

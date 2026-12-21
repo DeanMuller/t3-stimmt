@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpIncomingMessage } from "effect/http";
 
 import { ProcessRunner } from "../processRunner.ts";
+import { decodeJson, encodeJson } from "./asanaShared.ts";
 import type { StagingBrowser } from "./AsanaSiteSandbox.ts";
 
 type Problem = NonNullable<AsanaDeployment["problem"]>;
@@ -29,36 +30,22 @@ const PrSchema = Schema.Struct({
   }),
   base: Schema.Struct({ ref: Schema.String }),
 });
-const decodePr = Schema.decodeUnknownOption(Schema.fromJsonString(PrSchema));
-const decodePrs = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(PrSchema)));
-const encodePr = Schema.encodeSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      title: Schema.String,
-      head: Schema.String,
-      base: Schema.String,
-      body: Schema.String,
-    }),
-  ),
+const decodePr = decodeJson(PrSchema);
+const decodePrs = decodeJson(Schema.Array(PrSchema));
+const decodeRuns = decodeJson(
+  Schema.Struct({
+    workflow_runs: Schema.Array(
+      Schema.Struct({
+        head_sha: Schema.String,
+        head_branch: Schema.NullOr(Schema.String),
+        event: Schema.String,
+        status: Schema.String,
+        conclusion: Schema.NullOr(Schema.String),
+      }),
+    ),
+  }),
 );
-const decodeRuns = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      workflow_runs: Schema.Array(
-        Schema.Struct({
-          head_sha: Schema.String,
-          head_branch: Schema.NullOr(Schema.String),
-          event: Schema.String,
-          status: Schema.String,
-          conclusion: Schema.NullOr(Schema.String),
-        }),
-      ),
-    }),
-  ),
-);
-const decodeWorkflow = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ state: Schema.String })),
-);
+const decodeWorkflow = decodeJson(Schema.Struct({ state: Schema.String }));
 const GIT_FLAGS = [
   "--no-replace-objects",
   "-c",
@@ -76,11 +63,10 @@ const HOST_ENV = {
   GH_DEBUG: "",
 };
 
-export function githubRepository(url: string) {
-  return /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)([a-z0-9-]+\/[a-z0-9_.-]+?)(?:\.git)?$/i
+export const githubRepository = (url: string) =>
+  /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)([a-z0-9-]+\/[a-z0-9_.-]+?)(?:\.git)?$/i
     .exec(url)?.[1]
     ?.toLowerCase();
-}
 
 export const makeStagingHost = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
@@ -187,9 +173,7 @@ export const makeStagingHost = Effect.gen(function* () {
       const ref = "refs/heads/" + branch;
       const [, data] = yield* Effect.all(
         [repository(), git(["ls-remote", "--symref", "origin", "HEAD", ref])],
-        {
-          concurrency: 2,
-        },
+        { concurrency: 2 },
       );
       if (
         !data.includes("ref: refs/heads/") ||
@@ -320,7 +304,7 @@ export const makeStagingHost = Effect.gen(function* () {
         yield* request(
           "pulls",
           "pullRequest",
-          encodePr({
+          encodeJson({
             head: task.branch,
             base: "master",
             title: (title.startsWith(task.key) ? title : `${task.key} · ${title}`).slice(0, 200),
@@ -348,7 +332,7 @@ export const makeStagingHost = Effect.gen(function* () {
       const head = yield* tip("master");
       if (!head || !sources.length || sources.some((id) => !SHA_RE.test(id)))
         return yield* Effect.fail("branch" as const);
-      if (!(yield* Effect.isSuccess(git(["cat-file", "-e", head + "^{commit}"])))) {
+      if (!(yield* Effect.isSuccess(git(["cat-file", "-e", head + "^{commit}"]))))
         yield* git(
           [
             "fetch",
@@ -360,13 +344,10 @@ export const makeStagingHost = Effect.gen(function* () {
           ],
           "branch",
         );
-      }
       yield* Effect.forEach(
         [...new Set(sources)],
         (id) => git(["merge-base", "--is-ancestor", id, head], "branch"),
-        {
-          concurrency: 4,
-        },
+        { concurrency: 4 },
       );
       return head;
     });

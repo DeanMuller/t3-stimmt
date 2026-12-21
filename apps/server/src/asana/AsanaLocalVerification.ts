@@ -21,9 +21,10 @@ import { ServerConfig } from "../config.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProcessRunner } from "../processRunner.ts";
-import { runGitCommand } from "./asanaShared.ts";
+import { decodeJson, encodeJson, runGitCommand } from "./asanaShared.ts";
 import {
   craftRouter,
+  pageBrowserCheck,
   siteBootstrap,
   siteBrowserCheck,
   siteProxy,
@@ -32,18 +33,14 @@ import {
 } from "./AsanaSiteSandbox.ts";
 
 const decodeCheck = Schema.decodeUnknownOption(AsanaLocalCheck);
-const decodeFailure = Schema.decodeUnknownOption(Schema.fromJsonString(AsanaSiteFailure));
-const encodeCheck = Schema.encodeSync(Schema.fromJsonString(AsanaLocalCheck));
-const encodeSnapshot = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
-const siteParams = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      port: Schema.Int.check(Schema.isBetween({ minimum: 1024, maximum: 65535 })),
-      page: Schema.String.check(Schema.makeFilter(isAsanaSitePath)),
-      unavailable: Schema.String.check(Schema.makeFilter(isAsanaSitePath)),
-      differentLock: Schema.Boolean,
-    }),
-  ),
+const decodeFailure = decodeJson(AsanaSiteFailure);
+const siteParams = decodeJson(
+  Schema.Struct({
+    port: Schema.Int.check(Schema.isBetween({ minimum: 1024, maximum: 65535 })),
+    page: Schema.String.check(Schema.makeFilter(isAsanaSitePath)),
+    unavailable: Schema.String.check(Schema.makeFilter(isAsanaSitePath)),
+    differentLock: Schema.Boolean,
+  }),
 );
 
 type SiteProof = Omit<NonNullable<AsanaLocalRun["evidence"]>, "revision">;
@@ -177,13 +174,7 @@ export const makeVerification = Effect.gen(function* () {
         return yield* Effect.fail("workspace" as const);
 
       const revision = hashBlob(
-        encodeSnapshot([
-          headSha + "\n",
-          status,
-          tracked,
-          staged,
-          ...added.map((f) => f.hash + "\n"),
-        ]),
+        encodeJson([headSha + "\n", status, tracked, staged, ...added.map((f) => f.hash + "\n")]),
       );
       return {
         cwd,
@@ -213,36 +204,21 @@ export const makeVerification = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  const pageCheck = (check: AsanaLocalCheck) => `async page => {
-  const {url,expected}=${encodeCheck(check)},origin=new URL(url).origin,ctx=page.context();
-  await ctx.route("**/*",async route=>{
-    if(new URL(route.request().url()).origin!==origin||!["GET","HEAD"].includes(route.request().method()))return route.abort();
-    const r=await route.fetch({maxRedirects:0,timeout:10000});
-    return r.status()>=300&&r.status()<400?route.abort():route.fulfill({response:r});
-  });
-  await ctx.routeWebSocket("**/*",s=>s.close());
-  const shot=async(tab,width,height,file)=>{
-    await tab.setViewportSize({width,height});
-    const res=await tab.goto(url,{waitUntil:"domcontentloaded",timeout:10000});
-    if(!res?.ok()||new URL(tab.url()).origin!==origin)throw Error("Page unavailable");
-    const m=tab.getByText(expected,{exact:false}).filter({visible:true}).first();
-    await m.waitFor({state:"visible",timeout:5000});await m.scrollIntoViewIfNeeded({timeout:5000});
-    await tab.screenshot({path:file,animations:"disabled",timeout:5000});
-  };
-  const mTab=await ctx.newPage();
-  try{await Promise.all([shot(page,1440,900,"desktop.png"),shot(mTab,390,844,"mobile.png")]);}
-  finally{await mTab.close();}
-  return "asana-check-passed";
-}`;
-
-  const browser = Effect.fn("AsanaLocalVerification.browser")(function* (
-    cwd: string,
+  const runBrowser = Effect.fn("AsanaLocalVerification.browser")(function* (
     code: string,
-    flow?: NonNullable<AsanaLocalRun["evidence"]>["flow"],
+    flowFor?: (cwd: string) => NonNullable<AsanaLocalRun["evidence"]>["flow"],
     onFailure?: (check: AsanaSiteFailure) => void,
     privateCode = false,
   ) {
+    const cwd = path.join(evidenceDir, yield* randomUuidV4);
+    yield* fs.makeDirectory(cwd, { recursive: true });
     const session = "-s=asana-" + path.basename(cwd).slice(0, 12);
+    const flow = flowFor?.(cwd);
+    const proof: SiteProof = {
+      desktop: path.join(cwd, "desktop.png"),
+      mobile: path.join(cwd, "mobile.png"),
+      flow,
+    };
     const cli = (args: string[]) =>
       process.run({
         command: "playwright-cli",
@@ -251,94 +227,72 @@ export const makeVerification = Effect.gen(function* () {
         timeout: flow && args[0] === "run-code" ? "4 minutes" : "45 seconds",
         maxOutputBytes: 64_000,
       });
-    const proof: SiteProof = {
-      desktop: path.join(cwd, "desktop.png"),
-      mobile: path.join(cwd, "mobile.png"),
-      flow,
-    };
-    const passed = yield* Effect.gen(function* () {
-      if ((yield* cli(["open", "about:blank"])).code !== 0) return null;
-      const result = yield* privateCode
-        ? Effect.scoped(
-            Effect.gen(function* () {
-              // Staging credentials must stay out of process arguments and screenshot folders.
-              const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stage-" });
-              const file = path.join(dir, "check.js");
-              yield* fs.writeFileString(file, code, { mode: 0o600 });
-              return yield* cli(["run-code", "--filename=" + file]);
-            }),
-          )
-        : cli(["run-code", code]);
-      if (result.code !== 0) return null;
-      const outcome = result.stdout.trim();
-      const failed = decodeFailure(outcome);
-      if (Option.isSome(failed)) {
-        onFailure?.(failed.value);
-        return null;
-      }
-      if (!(yield* hasScreenshots(proof))) return null;
-      if (outcome === '"asana-check-passed"') return proof;
-      if (flow && outcome === '"asana-check-passed-missing-images"')
-        return { ...proof, flow: { ...flow, missingImages: true } };
-      return null;
-    }).pipe(
-      Effect.ensuring(cli(["close"]).pipe(Effect.ignore())),
-      Effect.orElseSucceed(() => null),
-    );
-    if (!passed) return flow ? ("functional" as const) : ("playwright" as const);
-    yield* fs
-      .remove(path.join(cwd, ".playwright-cli"), { recursive: true, force: true })
-      .pipe(Effect.ignore());
-    return passed;
-  });
-
-  const withEvidence = Effect.fn("AsanaLocalVerification.withEvidence")(function* (
-    captureFn: (cwd: string) => Effect.Effect<SiteProof | "functional" | "playwright">,
-  ) {
-    const cwd = path.join(evidenceDir, yield* randomUuidV4);
-    yield* fs.makeDirectory(cwd, { recursive: true });
     let keep = false;
-    return yield* captureFn(cwd).pipe(
-      Effect.tap((r) =>
-        Effect.sync(() => {
-          keep = typeof r !== "string";
-        }),
-      ),
-      Effect.ensuring(
-        Effect.suspend(() => (keep ? Effect.void : discard(path.join(cwd, "desktop.png")))),
-      ),
-    );
+    return yield* Effect.gen(function* () {
+      const passed = yield* Effect.gen(function* () {
+        if ((yield* cli(["open", "about:blank"])).code !== 0) return null;
+        const result = yield* privateCode
+          ? Effect.scoped(
+              Effect.gen(function* () {
+                // Staging credentials must stay out of process arguments and screenshot folders.
+                const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stage-" });
+                const file = path.join(dir, "check.js");
+                yield* fs.writeFileString(file, code, { mode: 0o600 });
+                return yield* cli(["run-code", "--filename=" + file]);
+              }),
+            )
+          : cli(["run-code", code]);
+        if (result.code !== 0) return null;
+        const outcome = result.stdout.trim();
+        const failed = decodeFailure(outcome);
+        if (Option.isSome(failed)) {
+          onFailure?.(failed.value);
+          return null;
+        }
+        if (!(yield* hasScreenshots(proof))) return null;
+        if (outcome === '"asana-check-passed"') return proof;
+        if (flow && outcome === '"asana-check-passed-missing-images"')
+          return { ...proof, flow: { ...flow, missingImages: true } };
+        return null;
+      }).pipe(
+        Effect.ensuring(cli(["close"]).pipe(Effect.ignore())),
+        Effect.orElseSucceed(() => null),
+      );
+      if (!passed) return flow ? ("functional" as const) : ("playwright" as const);
+      keep = true;
+      yield* fs
+        .remove(path.join(cwd, ".playwright-cli"), { recursive: true, force: true })
+        .pipe(Effect.ignore());
+      return passed;
+    }).pipe(Effect.ensuring(Effect.suspend(() => (keep ? Effect.void : discard(proof.desktop)))));
   });
 
-  const runSiteFlow = Effect.fn("AsanaLocalVerification.runSiteFlow")(function* (opts: {
-    check: AsanaSiteCheck;
-    port: number;
-    unavailable: string;
-    differentLock?: boolean;
-    remote?: StagingBrowser;
-  }) {
+  const runSiteFlow = Effect.fn("AsanaLocalVerification.runSiteFlow")(function* (
+    check: AsanaSiteCheck,
+    port: number,
+    unavailable: string,
+    differentLock?: boolean,
+    remote?: StagingBrowser,
+  ) {
     let failedCheck: AsanaSiteFailure | undefined;
-    const proof = yield* withEvidence((cwd) =>
-      browser(
-        cwd,
-        siteBrowserCheck(opts.check, opts.port, opts.unavailable, opts.remote),
-        {
-          path: "/" + opts.check.path,
-          ...(opts.differentLock !== undefined ? { differentLock: opts.differentLock } : {}),
-          desktop: path.join(cwd, "flow-desktop.png"),
-          mobile: path.join(cwd, "flow-mobile.png"),
-          ...(opts.unavailable
-            ? {
-                unavailable: path.join(cwd, "unavailable.png"),
-                ...(opts.remote ? {} : { unavailablePath: opts.unavailable }),
-              }
-            : {}),
-        },
-        (f) => {
-          failedCheck = f;
-        },
-        Boolean(opts.remote),
-      ),
+    const proof = yield* runBrowser(
+      siteBrowserCheck(check, port, unavailable, remote),
+      (cwd) => ({
+        path: "/" + check.path,
+        ...(differentLock !== undefined ? { differentLock } : {}),
+        desktop: path.join(cwd, "flow-desktop.png"),
+        mobile: path.join(cwd, "flow-mobile.png"),
+        ...(unavailable
+          ? {
+              unavailable: path.join(cwd, "unavailable.png"),
+              ...(remote ? {} : { unavailablePath: unavailable }),
+            }
+          : {}),
+      }),
+      (f) => {
+        failedCheck = f;
+      },
+      Boolean(remote),
     );
     return { proof, failedCheck };
   });
@@ -382,7 +336,7 @@ export const makeVerification = Effect.gen(function* () {
       const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-asana-site-" });
       yield* Effect.forEach(
         Object.entries(SANDBOX_FILES),
-        ([file, text]) => fs.writeFileString(path.join(sandbox, file), text),
+        ([f, t]) => fs.writeFileString(path.join(sandbox, f), t),
         { concurrency: 4 },
       );
       const cleanup = runSandbox(sandbox, id, ["clean"]).pipe(
@@ -412,13 +366,12 @@ export const makeVerification = Effect.gen(function* () {
           checks,
           Effect.fnUntraced(function* (task, index) {
             if (progress) yield* progress(index);
-            const target = task.path || (task.kind === "magento" ? page : "");
-            const { proof, failedCheck } = yield* runSiteFlow({
-              check: { ...task, path: target },
+            const { proof, failedCheck } = yield* runSiteFlow(
+              { ...task, path: task.path || (task.kind === "magento" ? page : "") },
               port,
               unavailable,
               differentLock,
-            });
+            );
             if (progress) yield* progress(index, proof, failedCheck);
             return proof;
           }),
@@ -447,16 +400,14 @@ export const makeVerification = Effect.gen(function* () {
         const result = yield* site(run.threadId, run.projectId, tree, [run.site]);
         return typeof result === "string" ? result : (result[0] ?? ("setup" as const));
       }
-      return run.check
-        ? yield* withEvidence((cwd) => browser(cwd, pageCheck(run.check!)))
-        : ("check" as const);
+      return run.check ? yield* runBrowser(pageBrowserCheck(run.check)) : ("check" as const);
     },
     Effect.orElseSucceed(() => "workspace" as const),
   );
 
   const staging = Effect.fn("AsanaLocalVerification.staging")(
     function* (check: AsanaSiteCheck, access: StagingBrowser, unavailable: string) {
-      return yield* runSiteFlow({ check, port: 0, unavailable, remote: access });
+      return yield* runSiteFlow(check, 0, unavailable, undefined, access);
     },
     Effect.mapError(() => "functional" as const),
   );

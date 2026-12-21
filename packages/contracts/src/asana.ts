@@ -226,23 +226,15 @@ const DEPLOY_BRANCH_RE = /^(staging|stage|test|acceptance|acc|stg)(?:[-/][a-z0-9
 const STAGING_HOST_RE = /^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/;
 const STAGING_SUB_RE = /(?:^|[.-])(?:stage|stg|staging|test|acc|acceptance)(?:[.-])/;
 
-export const AsanaSiteKind = Schema.Literals(["magento", "craft"]);
-export type AsanaSiteKind = typeof AsanaSiteKind.Type;
-
-export function isAsanaSitePath(value: string) {
-  return value === "" || (value.length <= 300 && SITE_PATH_RE.test(value));
-}
-
-export function isAsanaBranchName(value: string) {
-  return BRANCH_OK_RE.test(value) && !BRANCH_BAD_RE.test(value);
-}
-
-export function isDeploymentBranch(branch: string) {
-  return DEPLOY_BRANCH_RE.test(branch) && isAsanaBranchName(branch);
-}
+export const isAsanaSitePath = (value: string) =>
+  value === "" || (value.length <= 300 && SITE_PATH_RE.test(value));
+export const isAsanaBranchName = (value: string) =>
+  BRANCH_OK_RE.test(value) && !BRANCH_BAD_RE.test(value);
+export const isDeploymentBranch = (branch: string) =>
+  DEPLOY_BRANCH_RE.test(branch) && isAsanaBranchName(branch);
 
 export const AsanaSiteCheck = Schema.Struct({
-  kind: AsanaSiteKind,
+  kind: Schema.Literals(["magento", "craft"]),
   path: Schema.String.check(Schema.makeFilter(isAsanaSitePath)),
   expected: Schema.String.check(Schema.isMaxLength(300)),
 });
@@ -276,12 +268,10 @@ export const AsanaStaging = Schema.Struct({
   login: Schema.optional(
     SecretReference.check(
       Schema.makeFilter(({ reference }) => {
-        if (!reference.startsWith("op://") || reference.length + "/password".length > 1024)
-          return false;
+        if (!reference.startsWith("op://") || reference.length + 9 > 1024) return false;
         const parts = reference.slice(5).split("/");
         return (
-          parts.length === 2 &&
-          parts.every((name) => name === name.trim() && /^[A-Za-z0-9 ._-]+$/.test(name))
+          parts.length === 2 && parts.every((n) => n === n.trim() && /^[A-Za-z0-9 ._-]+$/.test(n))
         );
       }),
     ),
@@ -320,10 +310,8 @@ export type AsanaAutoRunConfig = typeof AsanaAutoRunConfig.Type;
 
 const AsanaComplexity = Schema.Literals(["low", "medium", "high", "unclear"]);
 export type AsanaComplexity = typeof AsanaComplexity.Type;
-
-export function asanaRunModel(config: AsanaAutoRunConfig, complexity: AsanaComplexity) {
-  return complexity === "high" ? undefined : config.modelsByComplexity?.[complexity];
-}
+export const asanaRunModel = (config: AsanaAutoRunConfig, complexity: AsanaComplexity) =>
+  complexity === "high" ? undefined : config.modelsByComplexity?.[complexity];
 
 export const AsanaAutoRunOverride = Schema.Struct({
   ...AsanaWorkspaceSelection.fields,
@@ -414,8 +402,8 @@ export type AsanaAutoRunState = typeof AsanaAutoRunState.Type;
 export const ASANA_LOCAL_LIMIT = 3;
 const NON_RUNNABLE_REASONS = new Set(["modelFailed", "dependency", "restricted", "complex"]);
 
-export function isAsanaLocalRunnable(task: AsanaAutoRunTask) {
-  return Boolean(
+export const isAsanaLocalRunnable = (task: AsanaAutoRunTask) =>
+  Boolean(
     task.key &&
     task.branch &&
     task.modifiedAt &&
@@ -427,11 +415,9 @@ export function isAsanaLocalRunnable(task: AsanaAutoRunTask) {
     (task.decision === "candidate" || task.decision === "review") &&
     !NON_RUNNABLE_REASONS.has(task.assessment.reason),
   );
-}
 
-export function asanaNeedsBrief(task: AsanaAutoRunTask) {
-  return task.complexity === "unclear" || task.assessment?.complexity === "unclear";
-}
+export const asanaNeedsBrief = (task: AsanaAutoRunTask) =>
+  task.complexity === "unclear" || task.assessment?.complexity === "unclear";
 
 export const AsanaLocalStart = Schema.Struct({
   ...AsanaWorkspaceSelection.fields,
@@ -458,16 +444,41 @@ export const AsanaLocalCheck = Schema.Struct({
 });
 export type AsanaLocalCheck = typeof AsanaLocalCheck.Type;
 
-export const AsanaLocalRun = Schema.Struct({
-  ...AsanaWorkspaceSelection.fields,
+const taskArtifactFields = {
   threadId: ThreadId,
-  runId: Schema.optional(RunId),
-  projectId: ProjectId,
-  gid: Schema.String,
   projectGid: Schema.optional(Schema.String),
   key: Schema.String,
   name: Schema.String,
   branch: Schema.String,
+  files: Schema.Array(Schema.String),
+  fileCount: NonNegativeInt,
+  site: Schema.optional(AsanaSiteCheck),
+  evidence: Schema.optional(
+    Schema.Struct({
+      desktop: Schema.String,
+      mobile: Schema.String,
+      revision: Schema.String,
+      flow: Schema.optional(
+        Schema.Struct({
+          path: Schema.String,
+          desktop: Schema.String,
+          mobile: Schema.String,
+          unavailable: Schema.optional(Schema.String),
+          unavailablePath: Schema.optional(Schema.String),
+          differentLock: Schema.optional(Schema.Boolean),
+          missingImages: Schema.optional(Schema.Boolean),
+        }),
+      ),
+    }),
+  ),
+};
+
+export const AsanaLocalRun = Schema.Struct({
+  ...AsanaWorkspaceSelection.fields,
+  ...taskArtifactFields,
+  runId: Schema.optional(RunId),
+  projectId: ProjectId,
+  gid: Schema.String,
   baseRef: Schema.String,
   stagingBranch: Schema.optional(AsanaStagingBranch),
   complexity: AsanaComplexity,
@@ -498,34 +509,12 @@ export const AsanaLocalRun = Schema.Struct({
       "cleanup",
     ]),
   ),
-  files: Schema.Array(Schema.String),
-  fileCount: NonNegativeInt,
   check: Schema.optional(AsanaLocalCheck),
-  site: Schema.optional(AsanaSiteCheck),
-  evidence: Schema.optional(
-    Schema.Struct({
-      desktop: Schema.String,
-      mobile: Schema.String,
-      revision: Schema.String,
-      flow: Schema.optional(
-        Schema.Struct({
-          path: Schema.String,
-          desktop: Schema.String,
-          mobile: Schema.String,
-          unavailable: Schema.optional(Schema.String),
-          unavailablePath: Schema.optional(Schema.String),
-          differentLock: Schema.optional(Schema.Boolean),
-          missingImages: Schema.optional(Schema.Boolean),
-        }),
-      ),
-    }),
-  ),
 });
 export type AsanaLocalRun = typeof AsanaLocalRun.Type;
 
-export function isAsanaLocalActive(run: AsanaLocalRun) {
-  return run.status === "preparing" || run.status === "running" || run.status === "verifying";
-}
+export const isAsanaLocalActive = (run: AsanaLocalRun) =>
+  run.status === "preparing" || run.status === "running" || run.status === "verifying";
 
 export const AsanaLocalAction = Schema.Struct({
   ...AsanaWorkspaceSelection.fields,
@@ -538,7 +527,6 @@ export const AsanaLocalAction = Schema.Struct({
 export type AsanaLocalAction = typeof AsanaLocalAction.Type;
 
 export const ASANA_BATCH_LIMIT = 10;
-
 const releaseAction = {
   ...AsanaWorkspaceSelection.fields,
   id: TrimmedNonEmptyString,
@@ -552,12 +540,10 @@ export const AsanaBatchAction = Schema.Union([
   Schema.Struct({
     ...AsanaWorkspaceSelection.fields,
     action: Schema.Literals(["check", "test"]),
-    tasks: Schema.Array(
-      Schema.Struct({
-        threadId: ThreadId,
-        updatedAt: Schema.Number,
-      }),
-    ).check(Schema.isMinLength(1), Schema.isMaxLength(ASANA_BATCH_LIMIT)),
+    tasks: Schema.Array(Schema.Struct({ threadId: ThreadId, updatedAt: Schema.Number })).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(ASANA_BATCH_LIMIT),
+    ),
   }),
   Schema.Struct({
     ...AsanaWorkspaceSelection.fields,
@@ -574,15 +560,9 @@ export const AsanaSiteFailure = Schema.Struct({
 export type AsanaSiteFailure = typeof AsanaSiteFailure.Type;
 
 export const AsanaBatchTask = Schema.Struct({
-  threadId: ThreadId,
+  ...taskArtifactFields,
   approvedAt: Schema.optional(Schema.Number),
-  projectGid: Schema.optional(Schema.String),
-  key: Schema.String,
-  name: Schema.String,
-  branch: Schema.String,
   revision: Schema.String,
-  files: Schema.Array(Schema.String),
-  fileCount: NonNegativeInt,
   status: Schema.Literals([
     "pending",
     "applied",
@@ -594,9 +574,7 @@ export const AsanaBatchTask = Schema.Struct({
   ]),
   conflicts: Schema.Array(Schema.String),
   failedCheck: Schema.optional(AsanaSiteFailure),
-  site: AsanaLocalRun.fields.site,
-  evidence: AsanaLocalRun.fields.evidence,
-  stagingEvidence: AsanaLocalRun.fields.evidence,
+  stagingEvidence: taskArtifactFields.evidence,
   stagingFailure: Schema.optional(AsanaSiteFailure),
   prCommit: Schema.optional(Schema.String),
   prNumber: Schema.optional(NonNegativeInt),
@@ -673,22 +651,12 @@ export const AsanaBatch = Schema.Struct({
 });
 export type AsanaBatch = typeof AsanaBatch.Type;
 
-const ACTIVE_DEPLOYMENT_STATUSES = new Set([
-  "preparing",
-  "pushing",
-  "waiting",
-  "checking",
-  "opening",
-]);
-
-export function isAsanaBatchActive(batch: AsanaBatch) {
-  return (
-    batch.status === "preparing" ||
-    batch.status === "building" ||
-    batch.status === "checking" ||
-    (batch.deployment !== undefined && ACTIVE_DEPLOYMENT_STATUSES.has(batch.deployment.status))
-  );
-}
+const ACTIVE_DEPLOY = new Set(["preparing", "pushing", "waiting", "checking", "opening"]);
+export const isAsanaBatchActive = (batch: AsanaBatch) =>
+  batch.status === "preparing" ||
+  batch.status === "building" ||
+  batch.status === "checking" ||
+  (batch.deployment !== undefined && ACTIVE_DEPLOY.has(batch.deployment.status));
 
 export function asanaStagingTarget(config: AsanaAutoRunConfig | null, batch: AsanaBatch) {
   if (
@@ -733,14 +701,11 @@ export function asanaStagingTarget(config: AsanaAutoRunConfig | null, batch: Asa
   return first;
 }
 
-export function sameStagingTarget(a: AsanaStaging, b: AsanaStaging) {
-  return (
-    a.origin === b.origin &&
-    a.repository === b.repository &&
-    a.workflow === b.workflow &&
-    a.revisionPath === b.revisionPath
-  );
-}
+export const sameStagingTarget = (a: AsanaStaging, b: AsanaStaging) =>
+  a.origin === b.origin &&
+  a.repository === b.repository &&
+  a.workflow === b.workflow &&
+  a.revisionPath === b.revisionPath;
 
 // Matches Stimmt / Asana task fingerprint prefixes like MI-567, GW-1274, SD-12029, OTTOSIMON-B58.
 const TASK_KEY_PATTERN = /^([A-Z][A-Z0-9]{1,15}-[A-Z0-9]*\d+)\b/i;

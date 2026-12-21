@@ -46,10 +46,8 @@ import {
   withModelAssessment,
 } from "./asanaTriage.ts";
 import { localCheck } from "./AsanaLocalVerification.ts";
-import { batchSelection } from "./AsanaBatches.ts";
-import { makeDelivery, nextDeployment } from "./AsanaDelivery.ts";
+import { batchSelection, makeBatchWorktree, makeDelivery, nextDeployment } from "./AsanaBatches.ts";
 import { githubRepository, makeStagingHost } from "./AsanaStagingHost.ts";
-import { makeBatchWorktree } from "./AsanaBatchWorktree.ts";
 import * as AsanaAutoRun from "./AsanaAutoRun.ts";
 import * as AsanaService from "./AsanaService.ts";
 

@@ -364,9 +364,8 @@ function AsanaScanIndicator({
   const scan = useEnvironmentQuery(asanaEnvironment.autoRunActivity({ environmentId, input: {} }));
   const exitPreview = useAtomSet(asanaPreviewStageAtom(environmentId));
   const gt = useGT();
-  const scanning = scan.isSuccess && scan.data?.scanning;
   const active = scan.data?.active ?? 0;
-  if (!scanning && !active) return null;
+  if (!(scan.isSuccess && scan.data?.scanning) && !active) return null;
   return (
     <Button
       variant="info-outline"
@@ -385,19 +384,15 @@ function AsanaScanIndicator({
 
 function AsanaScanIndicators() {
   const { environments } = useEnvironments();
-  return (
-    <>
-      {environments
-        .filter((env) => env.connection.phase === "connected")
-        .map((env) => (
-          <AsanaScanIndicator
-            key={env.environmentId}
-            environmentId={env.environmentId}
-            label={environments.length > 1 ? env.label : ""}
-          />
-        ))}
-    </>
-  );
+  return environments
+    .filter((env) => env.connection.phase === "connected")
+    .map((env) => (
+      <AsanaScanIndicator
+        key={env.environmentId}
+        environmentId={env.environmentId}
+        label={environments.length > 1 ? env.label : ""}
+      />
+    ));
 }
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({

@@ -2,8 +2,11 @@ import {
   AsanaBatch,
   asanaStagingTarget,
   isAsanaBatchActive,
+  isAsanaBranchName,
+  sameStagingTarget,
   type AsanaBatchAction,
   type AsanaBatchTask,
+  type AsanaDeployment,
   type AsanaLocalRun,
   type AsanaServiceError,
 } from "@t3tools/contracts";
@@ -13,22 +16,489 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
-import { forkParked, withoutParentSpan } from "../serverActivation.ts";
-import { makeBatchWorktree } from "./AsanaBatchWorktree.ts";
-import { makeDelivery, nextDeployment, type DeliveryAction } from "./AsanaDelivery.ts";
+import { ProcessRunner } from "../processRunner.ts";
+import { forkParked } from "../serverActivation.ts";
+import { AsanaAutoRun } from "./AsanaAutoRun.ts";
 import type { makeVerification } from "./AsanaLocalVerification.ts";
 import { AsanaService } from "./AsanaService.ts";
-import { asanaFailure, makeJsonStore, matchesViewer, viewerStream } from "./asanaShared.ts";
+import { makeStagingHost } from "./AsanaStagingHost.ts";
+import {
+  asanaFailure,
+  causeProblem,
+  forkTask,
+  makeJsonStore,
+  matchesViewer,
+  runGitCommand,
+  viewerStream,
+} from "./asanaShared.ts";
 
 type Problem = NonNullable<AsanaBatch["problem"]>;
+type DeployProblem = NonNullable<AsanaDeployment["problem"]>;
 type Selection = Extract<AsanaBatchAction, { tasks: unknown }>;
+type DeliveryAction = Extract<AsanaBatchAction, { target: unknown }>;
+type Update = (
+  id: string,
+  patch: Partial<AsanaBatch>,
+  index?: number,
+  task?: Partial<AsanaBatchTask>,
+) => Effect.Effect<void, AsanaServiceError>;
+
 const failure = (detail: string) => asanaFailure("local.batch", detail);
+const SAFE_ARGS = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "submodule.recurse=false",
+  "-c",
+  "rerere.enabled=false",
+];
+const SAFE_ENV = { GIT_ALLOW_PROTOCOL: "", GIT_LFS_SKIP_SMUDGE: "1" };
+
+export const makeBatchWorktree = Effect.gen(function* () {
+  const process = yield* ProcessRunner;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const git = (cwd: string, args: string[], stdin?: string, allowFailure = false) =>
+    runGitCommand(process, {
+      cwd,
+      args: [...SAFE_ARGS, ...args],
+      env: SAFE_ENV,
+      timeout: "2 minutes",
+      maxOutputBytes: 512_000,
+      stdin,
+      allowFailure,
+      onError: () => "integrate" as const,
+    });
+  const treeHash = (tree: string) =>
+    git(tree, ["write-tree"]).pipe(Effect.map((r) => r.stdout.trim()));
+
+  const resolve = Effect.fn("AsanaBatchWorktree.resolve")(function* (root: string, branch: string) {
+    if (!isAsanaBranchName(branch)) return yield* Effect.fail("target" as const);
+    const [remote, local] = ["refs/remotes/origin/" + branch, "refs/heads/" + branch];
+    const out = (yield* git(root, [
+      "for-each-ref",
+      "--format=%(refname)\t%(objecttype)\t%(objectname)",
+      remote,
+      local,
+    ]).pipe(Effect.mapError(() => "target" as const))).stdout;
+    let localSha: string | undefined;
+    for (const line of out.split("\n")) {
+      const [ref, type, sha] = line.split("\t");
+      if (type !== "commit" || !sha) continue;
+      if (ref === remote) return { baseRef: "origin/" + branch, baseSha: sha };
+      if (ref === local) localSha = sha;
+    }
+    return localSha
+      ? { baseRef: branch, baseSha: localSha }
+      : yield* Effect.fail("target" as const);
+  });
+
+  const related = Effect.fn("AsanaBatchWorktree.related")(
+    function* (root: string, cwd: string) {
+      const [common, realRoot] = yield* Effect.all(
+        [
+          git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).pipe(
+            Effect.map((r) => r.stdout.trim()),
+          ),
+          fs.realPath(root),
+        ],
+        { concurrency: 2 },
+      );
+      return common === path.join(realRoot, ".git");
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
+  const location = Effect.fnUntraced(function* (root: string, id: string) {
+    if (!/^[a-f0-9-]{36}$/.test(id)) return yield* Effect.fail("integrate" as const);
+    const dir = path.join(path.dirname(yield* fs.realPath(root)), ".t3-asana-batch-" + id);
+    return { dir, tree: path.join(dir, "worktree"), marker: path.join(dir, "owner") };
+  });
+
+  const create = Effect.fn("AsanaBatchWorktree.create")(
+    function* (root: string, id: string, sha: string) {
+      const { dir, tree, marker } = yield* location(root, id);
+      yield* fs.makeDirectory(dir, { mode: 0o700 });
+      yield* fs.writeFileString(marker, id);
+      yield* git(root, ["worktree", "add", "--quiet", "--detach", tree, sha]);
+      return tree;
+    },
+    Effect.mapError(() => "integrate" as const),
+    Effect.uninterruptible,
+  );
+
+  const remove = Effect.fn("AsanaBatchWorktree.remove")(
+    function* (root: string, id: string) {
+      const { dir, tree, marker } = yield* location(root, id);
+      if (!(yield* fs.exists(dir))) return true;
+      if ((yield* fs.readFileString(marker)) !== id) return false;
+      if (yield* fs.exists(tree)) {
+        const [isRelated, headSym] = yield* Effect.all(
+          [related(root, tree), git(tree, ["symbolic-ref", "-q", "HEAD"], undefined, true)],
+          { concurrency: 2 },
+        );
+        if (!isRelated || headSym.code !== 1) return false;
+        yield* git(root, ["worktree", "remove", "--force", tree]);
+      }
+      yield* fs.remove(dir, { recursive: true });
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
+  // The site is copied from disk, while write-tree only covers the index.
+  const intact = Effect.fn("AsanaBatchWorktree.intact")(function* (tree: string, expected: string) {
+    const [hash, diffFiles, untracked] = yield* Effect.all(
+      [
+        treeHash(tree),
+        git(tree, ["diff-files", "--quiet", "--"], undefined, true),
+        git(tree, ["ls-files", "--others", "-z"]),
+      ],
+      { concurrency: 3 },
+    );
+    return hash === expected && diffFiles.code === 0 && !untracked.stdout;
+  });
+
+  const apply = Effect.fn("AsanaBatchWorktree.apply")(function* (
+    tree: string,
+    patch: string,
+    previousTreeSha?: string,
+  ) {
+    const previous = previousTreeSha ?? (yield* treeHash(tree));
+    const result = yield* git(
+      tree,
+      ["apply", "--index", "--3way", "--whitespace=nowarn", "-"],
+      patch,
+      true,
+    );
+    if (result.code !== 0) {
+      const conflicts = (yield* git(tree, ["diff", "--name-only", "--diff-filter=U", "-z"])).stdout
+        .split("\0")
+        .filter(Boolean);
+      return conflicts.length ? { conflicts } : yield* Effect.fail("integrate" as const);
+    }
+    const hash = yield* treeHash(tree);
+    return hash === previous
+      ? yield* Effect.fail("integrate" as const)
+      : { conflicts: [], treeSha: hash };
+  });
+
+  return { resolve, related, create, remove, apply, intact };
+});
+
+export function nextDeployment(
+  batch: AsanaBatch,
+  input: DeliveryAction,
+): AsanaDeployment | undefined {
+  const last = batch.deployment;
+  if (
+    input.version !== (last?.version ?? 0) ||
+    (last?.commit && !sameStagingTarget(last.target, input.target)) ||
+    (input.action === "deploy" && last?.commit) ||
+    (input.action === "retry" && (!last?.commit || last.verifiedAt)) ||
+    (input.action === "pr" &&
+      (!last?.verifiedAt ||
+        !last.commit ||
+        !batch.tasks.some((t) => t.threadId === input.threadId && !t.prNumber)))
+  )
+    return;
+  return {
+    target: input.target,
+    version: input.version + 1,
+    commit: last?.commit,
+    status: input.action === "pr" ? "opening" : "preparing",
+    task: input.action === "pr" ? input.threadId : undefined,
+    verifiedAt: last?.verifiedAt,
+  };
+}
+
+export const makeDelivery = Effect.fn("AsanaDelivery.make")(function* (
+  verify: Effect.Success<typeof makeVerification>,
+  git: Effect.Success<typeof makeBatchWorktree>,
+  current: Effect.Effect<readonly AsanaLocalRun[]>,
+  update: Update,
+) {
+  const scans = yield* AsanaAutoRun;
+  const host = yield* makeStagingHost;
+
+  const execute = Effect.fn("AsanaDelivery.execute")(function* (
+    batch: AsanaBatch,
+    initial: AsanaDeployment,
+    rootFor: (b: AsanaBatch) => Effect.Effect<string | null>,
+  ) {
+    let deployment = initial;
+    const { target } = initial;
+    const save = Effect.fnUntraced(function* (
+      patch: Partial<AsanaDeployment>,
+      index?: number,
+      task?: Partial<AsanaBatchTask>,
+    ) {
+      deployment = { ...deployment, ...patch };
+      yield* update(batch.id, { deployment }, index, task);
+    }, Effect.uninterruptible);
+
+    const configuration = Effect.fnUntraced(function* () {
+      if (!Equal.equals(asanaStagingTarget(yield* scans.config, batch), target))
+        return yield* Effect.fail("configuration" as const);
+    });
+
+    const perform = Effect.gen(function* () {
+      yield* configuration();
+      const root = yield* rootFor(batch);
+      if (!root || !batch.treeSha || !batch.baseSha)
+        return yield* Effect.fail("repository" as const);
+      const repo = host.bind(root, target);
+      const branch = batch.stagingBranch;
+
+      const approved = Effect.fnUntraced(function* () {
+        yield* configuration();
+        if ((yield* rootFor(batch)) !== root) return yield* Effect.fail("repository" as const);
+        const runs = yield* current;
+        const byThread = new Map(runs.map((r) => [r.threadId, r]));
+        const snapshots = yield* Effect.forEach(
+          batch.tasks,
+          Effect.fnUntraced(function* (task) {
+            const run = byThread.get(task.threadId);
+            if (
+              !run?.evidence ||
+              !task.evidence ||
+              run.userGid !== batch.userGid ||
+              run.workspaceGid !== batch.workspaceGid ||
+              run.status !== "approved" ||
+              run.updatedAt !== task.approvedAt ||
+              run.projectId !== batch.projectId ||
+              run.branch !== task.branch ||
+              (run.stagingBranch ?? "staging") !== branch ||
+              run.evidence.revision !== task.revision
+            )
+              return yield* Effect.fail("changed" as const);
+            const [source, runShots, taskShots] = yield* Effect.all(
+              [
+                verify.snapshot(run, true),
+                verify.hasScreenshots(run.evidence),
+                verify.hasScreenshots(task.evidence),
+              ],
+              { concurrency: 3 },
+            );
+            if (
+              !source?.patch ||
+              source.revision !== task.revision ||
+              !runShots ||
+              !taskShots ||
+              !(yield* git.related(root, source.cwd))
+            )
+              return yield* Effect.fail("changed" as const);
+            return { task, run, patch: source.patch, head: source.head };
+          }),
+          { concurrency: 4 },
+        );
+        const latest = yield* current;
+        if (latest !== runs) {
+          const latestSet = new Set(latest);
+          if (snapshots.some(({ run }) => !latestSet.has(run)))
+            return yield* Effect.fail("changed" as const);
+        }
+        return snapshots;
+      });
+
+      const assemble = Effect.fnUntraced(function* (base: string, patches: readonly string[]) {
+        let removed = false;
+        const result = yield* Effect.gen(function* () {
+          const tree = yield* git.create(root, batch.id, base);
+          let hash = "";
+          for (const patch of patches) {
+            const applied = yield* git.apply(tree, patch, hash || undefined);
+            if (!applied.treeSha) return yield* Effect.fail("changed" as const);
+            hash = applied.treeSha;
+          }
+          return hash && (yield* git.intact(tree, hash))
+            ? hash
+            : yield* Effect.fail("changed" as const);
+        }).pipe(
+          Effect.mapError(() => "changed" as const),
+          Effect.ensuring(
+            git.remove(root, batch.id).pipe(
+              Effect.map((ok) => {
+                removed = ok;
+              }),
+            ),
+          ),
+        );
+        return removed ? result : yield* Effect.fail("cleanup" as const);
+      });
+
+      const confirm = Effect.fnUntraced(function* (id: string) {
+        if ((yield* repo.tip(branch)) !== id) return yield* Effect.fail("moved" as const);
+        const { current: live, access } = yield* repo.revision();
+        return live === id ? access : yield* Effect.fail("revision" as const);
+      });
+
+      const sources = yield* approved();
+      if (initial.task) {
+        const index = sources.findIndex((s) => s.task.threadId === initial.task);
+        const source = sources[index];
+        const staged = initial.commit;
+        if (
+          !source ||
+          !staged ||
+          !initial.verifiedAt ||
+          !source.task.branch.includes(source.task.key)
+        )
+          return yield* Effect.fail("branch" as const);
+        const shotsOk = yield* Effect.forEach(
+          batch.tasks,
+          (t) =>
+            t.stagingEvidence?.revision === staged
+              ? verify.hasScreenshots(t.stagingEvidence)
+              : Effect.succeed(false),
+          { concurrency: "unbounded" },
+        );
+        if (!shotsOk.every(Boolean)) return yield* Effect.fail("changed" as const);
+        yield* confirm(staged);
+        if (!(yield* repo.workflow(branch, staged))) return yield* Effect.fail("workflow" as const);
+        const { task } = source;
+        const [base, remote] = yield* Effect.all(
+          [repo.master([source.head]), repo.tip(task.branch)],
+          { concurrency: 2 },
+        );
+        if (remote && remote !== task.prCommit) return yield* Effect.fail("branch" as const);
+        let head = remote;
+        if (!head) {
+          const tree = yield* assemble(base, [source.patch]);
+          head = yield* repo.commit(
+            tree,
+            base,
+            `${task.key} · ${task.name.replace(/\s+/g, " ").slice(0, 160)}`,
+          );
+          yield* repo.push(
+            task.branch,
+            head,
+            approved().pipe(Effect.andThen(save({}, index, { prCommit: head }))),
+          );
+        }
+        yield* confirm(staged);
+        yield* approved();
+        return yield* save({ status: "verified", task: undefined }, index, {
+          prNumber: yield* repo.pullRequest(task, head, staged),
+        });
+      }
+
+      let commit = initial.commit;
+      if (!commit) {
+        yield* repo.master(sources.map((s) => s.head));
+        yield* confirm(batch.baseSha);
+        yield* repo.workflow(branch);
+        if (
+          (yield* assemble(
+            batch.baseSha,
+            sources.map((s) => s.patch),
+          )) !== batch.treeSha
+        )
+          return yield* Effect.fail("changed" as const);
+        commit = yield* repo.commit(
+          batch.treeSha,
+          batch.baseSha,
+          "Stage " + batch.tasks.map((t) => t.key).join(", "),
+        );
+        yield* repo.push(
+          branch,
+          commit,
+          approved().pipe(Effect.andThen(save({ status: "pushing", commit }))),
+          batch.baseSha,
+        );
+      }
+
+      yield* save({ status: "waiting" });
+      const deadline = (yield* Clock.currentTimeMillis) + 15 * 60 * 1000;
+      let tracked = false;
+      for (;;) {
+        yield* configuration();
+        const tip = yield* repo.tip(branch);
+        if (tip === batch.baseSha && !tracked) {
+          // A stopped or failed push may never have reached the remote. Require a new confirmation.
+          yield* save({ commit: undefined });
+          return yield* Effect.fail("push" as const);
+        }
+        if (tip !== commit) return yield* Effect.fail("moved" as const);
+        if (!tracked) {
+          yield* repo.track(branch, commit, batch.baseSha);
+          tracked = true;
+        }
+        if (yield* repo.workflow(branch, commit)) {
+          const res = yield* repo.revision().pipe(
+            Effect.catchIf(
+              (e) => e === "revision",
+              () => Effect.succeed(null),
+            ),
+          );
+          if (res?.current === commit) break;
+        }
+        if ((yield* Clock.currentTimeMillis) >= deadline)
+          return yield* Effect.fail("timeout" as const);
+        yield* Effect.sleep("10 seconds");
+      }
+
+      const access = yield* confirm(commit);
+      let failed = false;
+      for (const [index, task] of batch.tasks.entries()) {
+        yield* configuration();
+        if (!task.site) return yield* Effect.fail("configuration" as const);
+        yield* save({ status: "checking", task: task.threadId }, index, {
+          stagingFailure: undefined,
+          stagingEvidence: undefined,
+        });
+        if (task.stagingEvidence) yield* verify.discard(task.stagingEvidence.desktop);
+        const { proof, failedCheck } = yield* verify.staging(
+          task.site,
+          access,
+          task.evidence?.flow?.unavailablePath ?? "",
+        );
+        if (typeof proof === "string") failed = true;
+        yield* save(
+          {},
+          index,
+          typeof proof === "string"
+            ? { stagingFailure: failedCheck ?? { device: "desktop", step: "page" } }
+            : { stagingEvidence: { ...proof, revision: commit } },
+        );
+      }
+      if (failed) return yield* Effect.fail("functional" as const);
+      yield* confirm(commit);
+      yield* approved();
+      yield* save({
+        status: "verified",
+        verifiedAt: yield* Clock.currentTimeMillis,
+        task: undefined,
+      });
+    });
+
+    yield* perform.pipe(
+      Effect.onError((cause) =>
+        Effect.gen(function* () {
+          const { stopped, problem } = causeProblem<DeployProblem>(cause, "interrupted");
+          const root = yield* rootFor(batch);
+          const cleaned = !root || (yield* git.remove(root, batch.id));
+          yield* save({
+            status: stopped ? "stopped" : "blocked",
+            problem: cleaned ? problem : "cleanup",
+            task: undefined,
+          });
+        }).pipe(Effect.ignore({ log: true })),
+      ),
+      Effect.ignore(),
+    );
+  });
+
+  return { execute, config: scans.config };
+});
 
 export function batchSelection(input: Selection, runs: readonly AsanaLocalRun[]) {
   if (input.action === "check" && input.tasks.length !== 1) return null;
@@ -151,12 +621,7 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
       )
         return yield* failure("Check the current batch, deployment and approvals.");
       yield* save(rows.map((r) => (r === batch ? { ...r, deployment } : r)));
-      jobs.set(
-        batch.id,
-        yield* delivery
-          .execute(batch, deployment, rootFor)
-          .pipe(withoutParentSpan, Effect.forkIn(scope, { uninterruptible: false })),
-      );
+      jobs.set(batch.id, yield* forkTask(scope, delivery.execute(batch, deployment, rootFor)));
     },
     Effect.uninterruptible,
     lock.withPermits(1),
@@ -191,20 +656,21 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
       const base = yield* git.resolve(root, batch.stagingBranch);
       yield* update(id, base);
       const tree = yield* git.create(root, id, base.baseSha);
-      const checkSource = Effect.fnUntraced(function* (
-        item: AsanaLocalRun,
-        index: number,
-        withPatch: boolean,
-      ) {
-        const [snapshot, activeRuns, hasShots] = yield* Effect.all(
+      const loadSource = (item: AsanaLocalRun, withPatch: boolean) =>
+        Effect.all(
           [
             verify.snapshot(item, withPatch),
-            current,
             item.evidence ? verify.hasScreenshots(item.evidence) : Effect.succeed(false),
           ],
-          { concurrency: 3 },
+          { concurrency: 2 },
         );
-        const stillSelected = activeRuns.includes(item);
+      const assertSource = Effect.fnUntraced(function* (
+        item: AsanaLocalRun,
+        index: number,
+        snapshot: Effect.Success<ReturnType<typeof verify.snapshot>>,
+        hasShots: boolean,
+      ) {
+        const stillSelected = (yield* current).includes(item);
         if (
           !stillSelected ||
           !snapshot ||
@@ -218,9 +684,14 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
         }
         return snapshot;
       });
+      // Pre-snapshot task worktrees concurrently while applying patches sequentially in order.
+      const preloaded = yield* Effect.forEach(runs, (item) => loadSource(item, true), {
+        concurrency: 4,
+      });
       let treeSha = "";
       for (const [index, item] of runs.entries()) {
-        const snapshot = yield* checkSource(item, index, true);
+        const [rawSnapshot, hasShots] = preloaded[index]!;
+        const snapshot = yield* assertSource(item, index, rawSnapshot, hasShots);
         if (!snapshot.patch || !(yield* git.related(root, snapshot.cwd)))
           return yield* Effect.fail("workspace" as const);
         const result = yield* git
@@ -261,9 +732,14 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
         if (typeof results === "string") return yield* Effect.fail(results);
         failed = results.length !== runs.length || results.some((p) => typeof p === "string");
       }
-      yield* Effect.forEach(runs, (item, index) => checkSource(item, index, false), {
-        concurrency: 4,
-      });
+      yield* Effect.forEach(
+        runs,
+        Effect.fnUntraced(function* (item, index) {
+          const [snap, shots] = yield* loadSource(item, false);
+          yield* assertSource(item, index, snap, shots);
+        }),
+        { concurrency: 4 },
+      );
       const [latestBase, isIntact] = yield* Effect.all(
         [git.resolve(root, batch.stagingBranch), git.intact(tree, treeSha)],
         { concurrency: 2 },
@@ -274,14 +750,9 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
     });
     yield* run.pipe(
       Effect.onExit((exit) => {
-        const stopped = Exit.hasInterrupts(exit);
-        const error = Option.getOrUndefined(Exit.findErrorOption(exit));
-        const problem =
-          typeof error === "string"
-            ? error
-            : Exit.isFailure(exit) && !stopped
-              ? "workspace"
-              : undefined;
+        const { stopped, problem } = Exit.isFailure(exit)
+          ? causeProblem<Problem>(exit.cause, "workspace")
+          : { stopped: false, problem: undefined };
         return finish(batch, root, problem, stopped, usingSite).pipe(Effect.ignore({ log: true }));
       }),
       Effect.ignore(),
@@ -328,13 +799,7 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
       };
       const keep = rows.filter((r, i) => i < 19 || isAsanaBatchActive(r));
       yield* save([batch, ...keep]);
-      jobs.set(
-        batch.id,
-        yield* execute(batch, runs).pipe(
-          withoutParentSpan,
-          Effect.forkIn(scope, { uninterruptible: false }),
-        ),
-      );
+      jobs.set(batch.id, yield* forkTask(scope, execute(batch, runs)));
       const keepSet = new Set(keep);
       for (const row of rows)
         if (!keepSet.has(row))

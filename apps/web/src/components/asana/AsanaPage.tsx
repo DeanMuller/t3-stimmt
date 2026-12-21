@@ -29,7 +29,7 @@ import {
   SettingsIcon,
   XIcon,
 } from "lucide-react";
-import { Fragment, memo, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Fragment, lazy, memo, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
@@ -83,11 +83,12 @@ import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AsanaStatusOptions } from "./AsanaStatusOptions";
-import { AsanaAutoRunDashboard } from "./AsanaAutoRunDashboard";
 import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
 import { AsanaTaskDetailPanel } from "./AsanaTaskDetailPanel";
 import { AsanaTaskRow } from "./AsanaTaskRow";
 import { useAsanaQuickRun } from "./useAsanaQuickRun";
+
+const AsanaAutoRunDashboard = lazy(() => import("./AsanaAutoRunDashboard"));
 
 const ASANA_PAT_HELP_URL = "https://app.asana.com/0/my-apps";
 const LIVE_POLL_INTERVAL_MS = 60_000;
@@ -967,24 +968,22 @@ function EnvironmentAsanaPage() {
                   </EmptyContent>
                 </Empty>
               ) : autoRun && connection?.user && connection.selectedWorkspaceGid ? (
-                <AsanaAutoRunDashboard
-                  key={JSON.stringify([
-                    environmentId,
-                    connection.user.gid,
-                    connection.selectedWorkspaceGid,
-                  ])}
-                  environmentId={environmentId}
-                  userGid={connection.user.gid}
-                  workspaceGid={connection.selectedWorkspaceGid}
-                  workspace={
-                    connection.workspaces.find((w) => w.gid === connection.selectedWorkspaceGid)
-                      ?.name ?? ""
-                  }
-                  resetScrollTop={resetScrollTop}
-                  projects={environmentProjects}
-                  mappings={projectMappings}
-                  hiddenStatuses={hiddenStatuses}
-                />
+                <Suspense fallback={<Skeleton className="h-28 w-full" />}>
+                  <AsanaAutoRunDashboard
+                    key={`${environmentId}\0${connection.user.gid}\0${connection.selectedWorkspaceGid}`}
+                    environmentId={environmentId}
+                    userGid={connection.user.gid}
+                    workspaceGid={connection.selectedWorkspaceGid}
+                    workspace={
+                      connection.workspaces.find((w) => w.gid === connection.selectedWorkspaceGid)
+                        ?.name ?? ""
+                    }
+                    resetScrollTop={resetScrollTop}
+                    projects={environmentProjects}
+                    mappings={projectMappings}
+                    hiddenStatuses={hiddenStatuses}
+                  />
+                </Suspense>
               ) : (
                 <>
                   <div className="@container/tools flex flex-wrap items-center gap-2">

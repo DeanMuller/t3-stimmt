@@ -1,73 +1,86 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { asanaTaskDisplayTitle } from "@t3tools/client-runtime/asana-quick-run";
-import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
-  asanaNeedsBrief,
   ASANA_LOCAL_LIMIT,
+  asanaNeedsBrief,
+  isAsanaBatchActive,
+  isAsanaBranchName,
   isAsanaLocalActive,
   isAsanaLocalRunnable,
-  type AsanaLocalRun,
-  isAsanaBranchName,
+  isAsanaSitePath,
   isAsanaStaging,
   isDeploymentBranch,
-  isAsanaSitePath,
   type AsanaAutoRunConfig,
-  type AsanaAutoRunTask,
   type AsanaAutoRunOverride,
-  type AsanaComplexity,
   type AsanaAutoRunState,
+  type AsanaAutoRunTask,
+  type AsanaBatch,
+  type AsanaComplexity,
+  type AsanaLocalRun,
   type EnvironmentId,
   type ProjectId,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
   ActivityIcon,
-  ArrowUpRightIcon,
   ChevronRightIcon,
+  CircleAlertIcon,
   CircleCheckIcon,
+  ClockIcon,
+  CloudUploadIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  HistoryIcon,
+  LayersIcon,
+  LayoutDashboardIcon,
+  ListChecksIcon,
   ListFilterIcon,
   LockKeyholeIcon,
-  LayersIcon,
+  MonitorCheckIcon,
   PauseIcon,
   PlayIcon,
   ScanSearchIcon,
+  ShieldCheckIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { asanaEnvironment, asanaPreviewStageAtom } from "~/state/asana";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatDateTimeTimestamp, formatShortTimestamp } from "~/timestampFormat";
-import { AsanaRunModels } from "./AsanaRunModels";
-import { LocalRunSelection } from "./AsanaLocalRuns";
-import {
-  AsanaOverview,
-  AutoRunNavigation,
-  scanTasks,
-  ScanHistory,
-  type AsanaView,
-  type NavigateAutoRun,
-} from "./AsanaOverview";
-import type { DraftEdits } from "./AsanaTaskDelivery";
-import { AsanaLocalActivity } from "./AsanaBatches";
-import { AsanaSiteOptions } from "./AsanaSiteOptions";
-import { AsanaStagingOptions } from "./AsanaStagingOptions";
-import { Checkbox } from "../ui/checkbox";
-import { AsanaStatusOptions } from "./AsanaStatusOptions";
-import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
-import { Textarea } from "../ui/textarea";
+import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { AsanaLocalActivity } from "./AsanaBatches";
+import { LocalRunSelection } from "./AsanaLocalRuns";
+import { AsanaStatusOptions } from "./AsanaStatusOptions";
+import {
+  AsanaRunModels,
+  AsanaSiteOptions,
+  AsanaStagingOptions,
+  AsanaTaskLink,
+  AutoRunCtx,
+  BriefField,
+  COMPLEXITY_BADGE,
+  OptionSelect,
+  RetryAlert,
+  taskTitle,
+  useAsanaCommandError,
+  useAutoRun,
+  useAutoRunLabels,
+  type AsanaView,
+  type DraftEdits,
+  type NavigateAutoRun,
+} from "./asanaAutoRunUi";
 
 const AsanaBatchPreview = lazy(() => import("./AsanaBatchPreview"));
 
@@ -82,7 +95,31 @@ interface DashboardProps {
   readonly mappings: Readonly<Record<string, ProjectId>>;
 }
 
-export function AsanaAutoRunDashboard(props: DashboardProps) {
+const reportView = (batch: AsanaBatch): AsanaView => ({
+  tab: batch.deployment?.verifiedAt ? "delivery" : batch.deployment ? "staging" : "batches",
+  id: batch.id,
+});
+
+function scanTasks(state: AsanaAutoRunState, runs: readonly AsanaLocalRun[]) {
+  const lastAt = state.history.find((s) => s.failure === null)?.finishedAt ?? 0;
+  const launched = new Set<string>();
+  for (const r of runs)
+    if (isAsanaLocalActive(r) || (r.runId && r.startedAt >= lastAt)) launched.add(r.gid);
+  return launched.size === 0
+    ? state.tasks
+    : state.tasks.map((task) =>
+        launched.has(task.gid)
+          ? {
+              ...task,
+              decision: "skipped" as const,
+              reason: "existing" as const,
+              work: "thread" as const,
+            }
+          : task,
+      );
+}
+
+export default function AsanaAutoRunDashboard(props: DashboardProps) {
   const gt = useGT();
   const { environmentId } = props;
   const [preview, setPreview] = useAtom(asanaPreviewStageAtom(environmentId));
@@ -94,11 +131,7 @@ export function AsanaAutoRunDashboard(props: DashboardProps) {
   const [batchSelection, setBatchSelection] = useState<Record<string, readonly string[]>>({});
   const [drafts, setDrafts] = useState<Record<string, DraftEdits>>({});
   const [view, setView] = useState<AsanaView>({ tab: "overview" });
-  const navigate: NavigateAutoRun = (next) => {
-    setView(next);
-    setEditing(false);
-    props.resetScrollTop();
-  };
+  const [editing, setEditing] = useState(false);
   const canStart = useAtomValue(asanaEnvironment.startLocal.permissionAtom(environmentId));
   const canEdit = useAtomValue(
     asanaEnvironment.saveAutoRun.permissionAtom(environmentId, query.data?.config ?? undefined),
@@ -108,26 +141,24 @@ export function AsanaAutoRunDashboard(props: DashboardProps) {
   const override = useAtomCommand(asanaEnvironment.overrideAutoRun, { reportFailure: false });
   const save = useAtomCommand(asanaEnvironment.saveAutoRun, { reportFailure: false });
   const scan = useAtomCommand(asanaEnvironment.scanAutoRun, { reportFailure: false });
+  const { busy, error, setError, run: runAction } = useAsanaCommandError();
   const format = useClientSettings((s) => s.timestampFormat);
-  const [editing, setEditing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const navigate: NavigateAutoRun = (next) => {
+    setView(next);
+    setEditing(false);
+    props.resetScrollTop();
+  };
+
   const state = query.data;
-  if (query.error)
-    return (
-      <div role="alert" className="flex items-center gap-3 text-sm text-destructive">
-        {query.error}
-        <Button variant="outline" size="sm" onClick={query.refresh}>
-          <T>Retry</T>
-        </Button>
-      </div>
-    );
+  if (query.error) return <RetryAlert error={query.error} onRetry={query.refresh} />;
   if (
     !state ||
     (!state.config?.projects.length &&
       ((!local.data && !local.error) || (!reports.data && !reports.error)))
   )
     return <Skeleton className="h-28 w-full" />;
+
   const { config, startedAt, nextScanAt } = state;
   const configured = Boolean(config?.projects.length);
   if (preview)
@@ -141,53 +172,52 @@ export function AsanaAutoRunDashboard(props: DashboardProps) {
         />
       </Suspense>
     );
+
   const running = startedAt !== null;
   const disabled = busy || running;
   const configuring =
     editing || (!configured && canEdit && !local.data?.length && !reports.data?.length);
+  const projectNames = new Map(props.projects.map((p) => [p.id, p.title]));
+  const project = (id: string) => projectNames.get(id as ProjectId) ?? gt`Project unavailable`;
+  const env = {
+    environmentId,
+    userGid: props.userGid,
+    workspaceGid: props.workspaceGid,
+    navigate,
+    project,
+  };
+
   const runCommand = async (next?: AsanaAutoRunConfig, correction?: AsanaAutoRunOverride) => {
-    setBusy(true);
-    setError(null);
-    const result = correction
-      ? await override({ environmentId, input: correction })
-      : next
-        ? await save({ environmentId, input: next })
-        : await scan({ environmentId, input: {} });
-    setBusy(false);
-    if (result._tag === "Failure") {
-      setError(asanaErrorMessage(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
-      return;
-    }
+    const ok = await runAction(() =>
+      correction
+        ? override({ environmentId, input: correction })
+        : next
+          ? save({ environmentId, input: next })
+          : scan({ environmentId, input: {} }),
+    );
+    if (!ok) return;
     if (editing || !configured) {
       setPicked([]);
       props.resetScrollTop();
     }
     setEditing(false);
   };
+
   const controls =
     config && configured ? (
       <div className="flex flex-wrap items-center gap-2">
-        {canEdit ? (
+        {canEdit && (
           <Button
             size="sm"
             variant="outline"
             disabled={disabled}
             onClick={() => void runCommand({ ...config, enabled: !config.enabled })}
           >
-            {config.enabled ? (
-              <>
-                <PauseIcon />
-                <T>Pause</T>
-              </>
-            ) : (
-              <>
-                <PlayIcon />
-                <T>Resume</T>
-              </>
-            )}
+            {config.enabled ? <PauseIcon /> : <PlayIcon />}
+            {config.enabled ? <T>Pause</T> : <T>Resume</T>}
           </Button>
-        ) : null}
-        {canScan ? (
+        )}
+        {canScan && (
           <Button
             size="sm"
             variant={state.history.length ? "outline" : "default"}
@@ -197,9 +227,10 @@ export function AsanaAutoRunDashboard(props: DashboardProps) {
             <ScanSearchIcon />
             {running ? gt`Scanning Asana` : gt`Scan now`}
           </Button>
-        ) : null}
+        )}
       </div>
     ) : null;
+
   const schedule = (
     <span aria-live="polite" className="flex flex-wrap items-center gap-1.5">
       {running ? (
@@ -218,242 +249,253 @@ export function AsanaAutoRunDashboard(props: DashboardProps) {
       ) : null}
     </span>
   );
+
   const configure = () => {
     setError(null);
     setEditing(true);
     props.resetScrollTop();
   };
-  const project = (id: string) =>
-    props.projects.find((p) => p.id === id)?.title ?? gt`Project unavailable`;
+  const navTabs = [
+    ["overview", gt`Overview`, LayoutDashboardIcon],
+    ["triage", gt`Triage`, ListChecksIcon],
+    ["local", gt`Local runs`, GitBranchIcon],
+    ["batches", gt`Batches`, LayersIcon],
+    ["staging", gt`Staging`, CloudUploadIcon],
+    ["delivery", gt`Delivery`, PullRequestGlyph.pullRequest],
+  ] as const;
+
   return (
-    <section className="@container mx-auto flex w-full max-w-6xl flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h2 className="text-xl font-semibold tracking-tight">
-            {configuring ? gt`Configure auto-run` : gt`Auto-run`}
-          </h2>
-          <span className="truncate text-sm text-muted-foreground">{props.workspace}</span>
-        </div>
-        {!configuring || (!configured && !editing) ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setPreview("code");
-                props.resetScrollTop();
-              }}
-            >
-              <LayersIcon />
-              <T>Example batch</T>
-            </Button>
-            {!configuring && canEdit ? (
-              <Button size="sm" variant="outline" disabled={disabled} onClick={configure}>
-                <SlidersHorizontalIcon />
-                <T>Configure</T>
-              </Button>
-            ) : null}
+    <AutoRunCtx.Provider value={env}>
+      <section className="@container mx-auto flex w-full max-w-6xl flex-col gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <h2 className="text-xl font-semibold tracking-tight">
+              {configuring ? gt`Configure auto-run` : gt`Auto-run`}
+            </h2>
+            <span className="truncate text-sm text-muted-foreground">{props.workspace}</span>
           </div>
-        ) : null}
-      </div>
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
-      {configuring ? (
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            <T>Scans are read-only. Select tasks to run locally in separate worktrees.</T>
-          </p>
-          <AutoRunSettings
-            {...props}
-            config={config}
-            busy={disabled}
-            canScan={canScan}
-            onSave={runCommand}
-            onCancel={
-              configured || local.data?.length || reports.data?.length
-                ? () => {
-                    setEditing(false);
-                    props.resetScrollTop();
-                    setError(null);
-                  }
-                : undefined
-            }
-          />
-        </div>
-      ) : (
-        <>
-          {Object.entries({ local, reports }).map(([name, result]) =>
-            result.error ? (
-              <div
-                key={name}
-                role="alert"
-                className="flex items-center gap-3 text-sm text-destructive"
+          {(!configuring || (!configured && !editing)) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setPreview("code");
+                  props.resetScrollTop();
+                }}
               >
-                {result.error}
-                <Button variant="outline" size="sm" onClick={result.refresh}>
-                  <T>Retry</T>
+                <LayersIcon />
+                <T>Example batch</T>
+              </Button>
+              {!configuring && canEdit && (
+                <Button size="sm" variant="outline" disabled={disabled} onClick={configure}>
+                  <SlidersHorizontalIcon />
+                  <T>Configure</T>
                 </Button>
-              </div>
-            ) : null,
-          )}
-          <div className="grid gap-5 @5xl:grid-cols-[11rem_minmax(0,1fr)] @5xl:gap-8">
-            <AutoRunNavigation view={view} navigate={navigate} />
-            <div className="min-w-0 space-y-6">
-              {view.tab === "overview" &&
-              (configured || local.data?.length || reports.data?.length) ? (
-                <AsanaOverview
-                  state={state}
-                  runs={local.data ?? []}
-                  batches={reports.data ?? []}
-                  project={project}
-                  navigate={navigate}
-                  controls={controls}
-                  schedule={schedule}
-                  workspace={props.workspace}
-                />
-              ) : null}
-              {view.tab === "triage" && configured && config ? (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h3 className="text-base font-semibold">
-                      <T>Triage</T>
-                    </h3>
-                    {controls}
-                  </div>
-                  <ScanResults
-                    briefs={briefs}
-                    setBriefs={setBriefs}
-                    picked={picked}
-                    setPicked={setPicked}
-                    navigate={navigate}
-                    key={JSON.stringify([environmentId, config.userGid, config.workspaceGid])}
-                    environmentId={environmentId}
-                    runs={local.data ?? []}
-                    canStart={canStart && local.isSuccess}
-                    state={state}
-                    config={config}
-                    projects={props.projects}
-                    busy={disabled}
-                    onOverride={canOverride ? (input) => runCommand(undefined, input) : undefined}
-                  />
-                </>
-              ) : null}
-              {!configured && (view.tab === "overview" || view.tab === "triage") ? (
-                <p className="text-sm text-muted-foreground">
-                  <T>No projects selected</T>
-                </p>
-              ) : null}
-              {view.tab !== "overview" && view.tab !== "triage" ? (
-                local.data && reports.data ? (
-                  <AsanaLocalActivity
-                    picked={batchSelection}
-                    setPicked={setBatchSelection}
-                    drafts={drafts}
-                    onEdit={(key, value) => setDrafts((current) => ({ ...current, [key]: value }))}
-                    config={config}
-                    environmentId={environmentId}
-                    runs={local.data}
-                    projects={props.projects}
-                    userGid={props.userGid}
-                    workspaceGid={props.workspaceGid}
-                    view={view}
-                    navigate={navigate}
-                    batches={reports.data}
-                    unavailable={!!reports.error || !!local.error}
-                    onConfigure={canEdit && !disabled ? configure : undefined}
-                  />
-                ) : !local.error && !reports.error ? (
-                  <Skeleton className="h-28 w-full" />
-                ) : null
-              ) : null}
+              )}
             </div>
+          )}
+        </div>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        {configuring ? (
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              <T>Scans are read-only. Select tasks to run locally in separate worktrees.</T>
+            </p>
+            <AutoRunSettings
+              {...props}
+              config={config}
+              busy={disabled}
+              canScan={canScan}
+              onSave={runCommand}
+              onCancel={
+                configured || local.data?.length || reports.data?.length
+                  ? () => {
+                      setEditing(false);
+                      props.resetScrollTop();
+                      setError(null);
+                    }
+                  : undefined
+              }
+            />
           </div>
-        </>
-      )}
-    </section>
+        ) : (
+          <>
+            {local.error && <RetryAlert error={local.error} onRetry={local.refresh} />}
+            {reports.error && <RetryAlert error={reports.error} onRetry={reports.refresh} />}
+            <div className="grid gap-5 @5xl:grid-cols-[11rem_minmax(0,1fr)] @5xl:gap-8">
+              <nav
+                aria-label={gt`Auto-run`}
+                className="grid min-w-0 grid-cols-3 gap-1 rounded-lg bg-muted p-1 @2xl:grid-cols-6 @5xl:sticky @5xl:top-2 @5xl:flex @5xl:flex-col @5xl:self-start @5xl:bg-transparent @5xl:p-0"
+              >
+                {navTabs.map(([tab, title, Icon]) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    aria-current={tab === view.tab ? "page" : undefined}
+                    onClick={() => navigate({ tab })}
+                    className="flex min-h-8 min-w-0 items-center justify-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-ring aria-[current=page]:bg-background aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=page]:shadow-xs pointer-coarse:min-h-11 @5xl:justify-start @5xl:text-sm @5xl:aria-[current=page]:bg-accent"
+                  >
+                    <Icon className="hidden size-4 shrink-0 @5xl:block" />
+                    <span className="wrap-anywhere">{title}</span>
+                  </button>
+                ))}
+              </nav>
+              <div className="min-w-0 space-y-6">
+                {view.tab === "overview" &&
+                (configured || local.data?.length || reports.data?.length) ? (
+                  <AsanaOverview
+                    state={state}
+                    runs={local.data ?? []}
+                    batches={reports.data ?? []}
+                    controls={controls}
+                    schedule={schedule}
+                    workspace={props.workspace}
+                  />
+                ) : null}
+                {view.tab === "triage" && configured && config && (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <h3 className="text-base font-semibold">
+                        <T>Triage</T>
+                      </h3>
+                      {controls}
+                    </div>
+                    <ScanResults
+                      key={`${environmentId}\0${config.userGid}\0${config.workspaceGid}`}
+                      briefs={briefs}
+                      setBriefs={setBriefs}
+                      picked={picked}
+                      setPicked={setPicked}
+                      runs={local.data ?? []}
+                      canStart={canStart && local.isSuccess}
+                      state={state}
+                      config={config}
+                      projects={props.projects}
+                      busy={disabled}
+                      onOverride={canOverride ? (input) => runCommand(undefined, input) : undefined}
+                    />
+                  </>
+                )}
+                {!configured && (view.tab === "overview" || view.tab === "triage") && (
+                  <p className="text-sm text-muted-foreground">
+                    <T>No projects selected</T>
+                  </p>
+                )}
+                {view.tab !== "overview" && view.tab !== "triage" ? (
+                  local.data && reports.data ? (
+                    <AsanaLocalActivity
+                      picked={batchSelection}
+                      setPicked={setBatchSelection}
+                      drafts={drafts}
+                      onEdit={(key, value) => setDrafts((c) => ({ ...c, [key]: value }))}
+                      config={config}
+                      runs={local.data}
+                      view={view}
+                      batches={reports.data}
+                      unavailable={Boolean(reports.error || local.error)}
+                      onConfigure={canEdit && !disabled ? configure : undefined}
+                    />
+                  ) : !local.error && !reports.error ? (
+                    <Skeleton className="h-28 w-full" />
+                  ) : null
+                ) : null}
+              </div>
+            </div>
+          </>
+        )}
+      </section>
+    </AutoRunCtx.Provider>
   );
 }
 
-function AutoRunSettings({
-  config,
-  environmentId,
-  userGid,
-  workspaceGid,
-  mappings,
-  hiddenStatuses,
-  projects,
-  busy,
-  canScan,
-  onSave,
-  onCancel,
-}: DashboardProps & {
-  config: AsanaAutoRunConfig | null;
-  busy: boolean;
-  canScan: boolean;
-  onSave: (next: AsanaAutoRunConfig) => Promise<void>;
-  onCancel: (() => void) | undefined;
-}) {
+function AutoRunSettings(
+  p: DashboardProps & {
+    config: AsanaAutoRunConfig | null;
+    busy: boolean;
+    canScan: boolean;
+    onSave: (next: AsanaAutoRunConfig) => Promise<void>;
+    onCancel: (() => void) | undefined;
+  },
+) {
   const gt = useGT();
+  const { site: siteLabels } = useAutoRunLabels();
   const [draft, setDraft] = useState<AsanaAutoRunConfig>(
     () =>
-      config ?? {
+      p.config ?? {
         enabled: false,
         intervalMinutes: 15,
         prefix: "feature/",
         suffix: "-cron",
-        userGid,
-        workspaceGid,
+        userGid: p.userGid,
+        workspaceGid: p.workspaceGid,
         projects: [],
       },
   );
   const [query, setQuery] = useState("");
   const canConfigureStaging = useAtomValue(
-    asanaEnvironment.saveAutoRun.permissionAtom(environmentId, { projects: [{ staging: {} }] }),
+    asanaEnvironment.saveAutoRun.permissionAtom(p.environmentId, { projects: [{ staging: {} }] }),
   );
   const [includeWorkspace, setIncludeWorkspace] = useState(false);
   const [limit, setLimit] = useState(25);
   const assignments = useEnvironmentQuery(
-    asanaEnvironment.myTasks({ environmentId, input: { workspaceGid } }),
+    asanaEnvironment.myTasks({
+      environmentId: p.environmentId,
+      input: { workspaceGid: p.workspaceGid },
+    }),
   );
   const workspace = useEnvironmentQuery(
     includeWorkspace
-      ? asanaEnvironment.workspaceProjects({ environmentId, input: { userGid, workspaceGid } })
+      ? asanaEnvironment.workspaceProjects({
+          environmentId: p.environmentId,
+          input: { userGid: p.userGid, workspaceGid: p.workspaceGid },
+        })
       : null,
   );
   const choicesQuery = includeWorkspace ? workspace : assignments;
-  const names = new Map<string, string>();
-  for (const selection of draft.projects) names.set(selection.gid, selection.name);
+
+  const names = new Map<string, string>(draft.projects.map((c) => [c.gid, c.name]));
   const excluded = draft.excludedStatuses ?? [];
-  const statuses = new Set([...excluded, ...hiddenStatuses]);
+  const statuses = new Set([...excluded, ...p.hiddenStatuses]);
   for (const task of assignments.data?.tasks ?? []) {
     if (task.completed) continue;
     if (task.status) statuses.add(task.status);
-    if (!includeWorkspace)
-      for (const project of task.projects) names.set(project.gid, project.name);
+    if (!includeWorkspace) for (const proj of task.projects) names.set(proj.gid, proj.name);
   }
-  for (const project of workspace.data ?? []) names.set(project.gid, project.name);
-  const active = projects.filter((project) => !project.archivedAt);
-  const byId = new Map(active.map((project) => [project.id, project]));
-  const selected = new Map(draft.projects.map((project) => [project.gid, project]));
-  const filtered = Array.from(names)
-    .filter(([, name]) => name.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a, b) => a[1].localeCompare(b[1]));
-  const validProject = (project: AsanaAutoRunConfig["projects"][number]) =>
-    byId.has(project.projectId) &&
-    isAsanaBranchName(project.stagingBranch ?? "staging") &&
-    (!project.staging ||
+  for (const proj of workspace.data ?? []) names.set(proj.gid, proj.name);
+
+  const active = p.projects.filter((c) => !c.archivedAt);
+  const byId = new Map(active.map((c) => [c.id, c]));
+  const selected = new Map(draft.projects.map((c) => [c.gid, c]));
+  const needle = query.trim().toLowerCase();
+  const filtered = [...names]
+    .filter(([, name]) => !needle || name.toLowerCase().includes(needle))
+    .toSorted((a, b) => a[1].localeCompare(b[1]));
+
+  const patchProject = (gid: string, patch: Partial<AsanaAutoRunConfig["projects"][number]>) =>
+    setDraft({
+      ...draft,
+      projects: draft.projects.map((c) => (c.gid === gid ? { ...c, ...patch } : c)),
+    });
+  const validProject = (c: AsanaAutoRunConfig["projects"][number]) =>
+    byId.has(c.projectId) &&
+    isAsanaBranchName(c.stagingBranch ?? "staging") &&
+    (!c.staging ||
       (canConfigureStaging &&
-        isAsanaStaging(project.staging) &&
-        isDeploymentBranch(project.stagingBranch ?? "staging"))) &&
-    (!project.site || isAsanaSitePath(project.site.path));
+        isAsanaStaging(c.staging) &&
+        isDeploymentBranch(c.stagingBranch ?? "staging"))) &&
+    (!c.site || isAsanaSitePath(c.site.path));
+
   const valid = draft.projects.every(validProject);
   const preview = draft.prefix + "MI-315" + draft.suffix;
   const branchOk =
     isAsanaBranchName(preview) &&
-    !(draft.projects.some((p) => p.staging) && isDeploymentBranch(preview));
+    !(draft.projects.some((c) => c.staging) && isDeploymentBranch(preview));
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-y py-4">
@@ -464,28 +506,22 @@ function AutoRunSettings({
           />
           <T>Scheduled scans</T>
         </label>
-        <Select
+        <OptionSelect
           value={draft.intervalMinutes}
-          onValueChange={(value) => {
-            if (value === 15 || value === 30 || value === 60)
-              setDraft({ ...draft, intervalMinutes: value });
-          }}
-        >
-          <SelectTrigger aria-label={gt`Scan interval`} className="w-auto min-w-40" size="sm">
-            <SelectValue>{gt`Every ${{ minutes: draft.intervalMinutes }} min`}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup>
-            {([15, 30, 60] as const).map((minutes) => (
-              <SelectItem key={minutes} value={minutes}>{gt`Every ${{ minutes }} min`}</SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+          display={gt`Every ${{ minutes: draft.intervalMinutes }} min`}
+          label={gt`Scan interval`}
+          wrap="min-w-40"
+          options={([15, 30, 60] as const).map(
+            (minutes) => [minutes, gt`Every ${{ minutes }} min`] as const,
+          )}
+          onChange={(intervalMinutes) => setDraft({ ...draft, intervalMinutes })}
+        />
       </div>
       <div className="space-y-1.5">
         <label className="flex items-center gap-3 text-sm font-medium">
           <Switch
             checked={draft.useModel ?? false}
-            disabled={!canScan}
+            disabled={!p.canScan}
             onCheckedChange={(useModel) => setDraft({ ...draft, useModel })}
           />
           <T>Estimate complexity with Claude Haiku 5.5</T>
@@ -498,11 +534,10 @@ function AutoRunSettings({
         </p>
       </div>
       <AsanaRunModels
-        environmentId={environmentId}
         models={draft.modelsByComplexity}
         onChange={(modelsByComplexity) => setDraft({ ...draft, modelsByComplexity })}
       />
-      {statuses.size > 0 ? (
+      {statuses.size > 0 && (
         <section className="flex flex-wrap items-center justify-between gap-3 border-y py-4">
           <div className="min-w-44 flex-1 space-y-1.5">
             <h3 className="text-sm font-medium">
@@ -511,15 +546,15 @@ function AutoRunSettings({
             <p className="text-xs text-muted-foreground">
               <T>Skip these tasks before checking for existing work or estimating complexity.</T>
             </p>
-            {excluded.length ? (
+            {excluded.length > 0 && (
               <div className="flex flex-wrap gap-1">
-                {excluded.map((value) => (
-                  <Badge key={value} variant="secondary">
-                    {value}
+                {excluded.map((v) => (
+                  <Badge key={v} variant="secondary">
+                    {v}
                   </Badge>
                 ))}
               </div>
-            ) : null}
+            )}
           </div>
           <Menu>
             <MenuTrigger
@@ -528,11 +563,11 @@ function AutoRunSettings({
             >
               <ListFilterIcon />
               <T>Filters</T>
-              {excluded.length ? (
+              {excluded.length > 0 && (
                 <Badge variant="secondary" size="sm">
                   {excluded.length}
                 </Badge>
-              ) : null}
+              )}
             </MenuTrigger>
             <MenuPopup align="end">
               <AsanaStatusOptions
@@ -541,21 +576,23 @@ function AutoRunSettings({
                 selected={excluded}
                 onChange={(excludedStatuses) => setDraft({ ...draft, excludedStatuses })}
               />
-              {hiddenStatuses.length || excluded.length ? <MenuSeparator /> : null}
-              {hiddenStatuses.length ? (
-                <MenuItem onClick={() => setDraft({ ...draft, excludedStatuses: hiddenStatuses })}>
+              {(p.hiddenStatuses.length > 0 || excluded.length > 0) && <MenuSeparator />}
+              {p.hiddenStatuses.length > 0 && (
+                <MenuItem
+                  onClick={() => setDraft({ ...draft, excludedStatuses: p.hiddenStatuses })}
+                >
                   <T>Use filters from My tasks</T>
                 </MenuItem>
-              ) : null}
-              {excluded.length ? (
+              )}
+              {excluded.length > 0 && (
                 <MenuItem onClick={() => setDraft({ ...draft, excludedStatuses: [] })}>
                   <T>Show all statuses</T>
                 </MenuItem>
-              ) : null}
+              )}
             </MenuPopup>
           </Menu>
         </section>
-      ) : null}
+      )}
       <section className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-medium">
@@ -563,7 +600,7 @@ function AutoRunSettings({
             <T>Included projects</T>
             <Badge variant="secondary">{draft.projects.length}</Badge>
           </h3>
-          {names.size > 7 || query ? (
+          {(names.size > 7 || Boolean(query)) && (
             <div className="w-full sm:w-56">
               <Input
                 type="search"
@@ -571,13 +608,13 @@ function AutoRunSettings({
                 value={query}
                 placeholder={gt`Search projects`}
                 aria-label={gt`Search projects`}
-                onChange={(event) => {
+                onChange={(e) => {
                   setLimit(25);
-                  setQuery(event.currentTarget.value);
+                  setQuery(e.currentTarget.value);
                 }}
               />
             </div>
-          ) : null}
+          )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <p>
@@ -595,23 +632,18 @@ function AutoRunSettings({
             <T>Show all workspace projects</T>
           </label>
         </div>
-        {choicesQuery.error ? (
-          <div className="flex items-center gap-2 text-xs text-destructive" role="alert">
-            {choicesQuery.error}
-            <Button size="xs" variant="outline" onClick={choicesQuery.refresh}>
-              <T>Retry</T>
-            </Button>
-          </div>
-        ) : null}
-        {choicesQuery.isPending ? <Skeleton className="h-2 w-full" /> : null}
+        {choicesQuery.error && (
+          <RetryAlert compact error={choicesQuery.error} onRetry={choicesQuery.refresh} />
+        )}
+        {choicesQuery.isPending && <Skeleton className="h-2 w-full" />}
         <div className="max-h-[min(65vh,42rem)] divide-y overflow-y-auto rounded-lg border">
           {filtered.slice(0, limit).map(([gid, name]) => {
-            const selection = selected.get(gid);
-            const mapped = selection?.projectId;
-            const preferred = mappings[gid];
+            const sel = selected.get(gid);
+            const mapped = sel?.projectId;
+            const preferred = p.mappings[gid];
             const choices =
               preferred && byId.has(preferred)
-                ? [byId.get(preferred)!, ...active.filter((p) => p.id !== preferred)]
+                ? [byId.get(preferred)!, ...active.filter((c) => c.id !== preferred)]
                 : active;
             return (
               <div
@@ -619,46 +651,33 @@ function AutoRunSettings({
                 className="grid grid-cols-1 items-center gap-2 px-3 py-2 sm:grid-cols-2 sm:gap-4"
               >
                 <span className="wrap-anywhere text-sm">{name}</span>
-                <Select
+                <OptionSelect
                   value={mapped ?? ""}
-                  onValueChange={(value) => {
-                    if (value === null || value === mapped) return;
-                    const next = draft.projects.filter((project) => project.gid !== gid);
-                    const project = byId.get(value as ProjectId);
-                    if (project) next.push({ gid, name, projectId: project.id });
+                  display={
+                    mapped ? (byId.get(mapped)?.title ?? gt`Project unavailable`) : gt`Excluded`
+                  }
+                  label={name}
+                  wrap="w-full"
+                  options={[["", gt`Excluded`], ...choices.map((c) => [c.id, c.title] as const)]}
+                  onChange={(value) => {
+                    if (value === mapped) return;
+                    const next = draft.projects.filter((c) => c.gid !== gid);
+                    const proj = byId.get(value as ProjectId);
+                    if (proj) next.push({ gid, name, projectId: proj.id });
                     setDraft({ ...draft, projects: next });
                   }}
-                >
-                  <SelectTrigger aria-label={name} size="sm" className="w-full">
-                    <SelectValue>
-                      {mapped ? (byId.get(mapped)?.title ?? gt`Project unavailable`) : gt`Excluded`}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value="">{gt`Excluded`}</SelectItem>
-                    {choices.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        {project.title}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-                {selection ? (
+                />
+                {sel && (
                   <details className="group space-y-3 sm:col-span-2">
                     <summary className="flex cursor-pointer list-none flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                       <ChevronRightIcon className="size-3.5 group-open:rotate-90" />
-                      {selection.site?.kind === "magento"
-                        ? gt`Magento cart`
-                        : selection.site
-                          ? gt`Craft CMS navigation`
-                          : gt`Local page`}{" "}
-                      · <code>{selection.stagingBranch ?? "staging"}</code> ·{" "}
-                      {selection.staging ? gt`Staging enabled` : gt`Local only`}
-                      {!validProject(selection) ? (
+                      {siteLabels.kind(sel.site)} · <code>{sel.stagingBranch ?? "staging"}</code> ·{" "}
+                      {sel.staging ? gt`Staging enabled` : gt`Local only`}
+                      {!validProject(sel) && (
                         <Badge variant="warning">
                           <T>Check required</T>
                         </Badge>
-                      ) : null}
+                      )}
                     </summary>
                     <label className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                       <T>Staging branch</T>
@@ -666,69 +685,50 @@ function AutoRunSettings({
                         <Input
                           size="sm"
                           maxLength={150}
-                          value={selection.stagingBranch ?? "staging"}
-                          aria-invalid={!isAsanaBranchName(selection.stagingBranch ?? "staging")}
-                          onChange={(event) => {
-                            const stagingBranch = event.currentTarget.value;
-                            setDraft({
-                              ...draft,
-                              projects: draft.projects.map((p) =>
-                                p.gid === gid ? { ...p, stagingBranch } : p,
-                              ),
-                            });
-                          }}
+                          value={sel.stagingBranch ?? "staging"}
+                          aria-invalid={!isAsanaBranchName(sel.stagingBranch ?? "staging")}
+                          onChange={(e) =>
+                            patchProject(gid, { stagingBranch: e.currentTarget.value })
+                          }
                         />
                       </div>
                     </label>
                     <AsanaSiteOptions
-                      site={selection.site}
-                      onChange={(site) =>
-                        setDraft({
-                          ...draft,
-                          projects: draft.projects.map((p) => (p.gid === gid ? { ...p, site } : p)),
-                        })
-                      }
+                      site={sel.site}
+                      onChange={(site) => patchProject(gid, { site })}
                     />
-                    {canConfigureStaging ? (
+                    {canConfigureStaging && (
                       <AsanaStagingOptions
-                        environmentId={environmentId}
-                        branch={selection.stagingBranch ?? "staging"}
-                        value={selection.staging}
-                        onChange={(staging) =>
-                          setDraft({
-                            ...draft,
-                            projects: draft.projects.map((p) =>
-                              p.gid === gid ? { ...p, staging } : p,
-                            ),
-                          })
-                        }
+                        branch={sel.stagingBranch ?? "staging"}
+                        value={sel.staging}
+                        onChange={(staging) => patchProject(gid, { staging })}
                       />
-                    ) : null}
+                    )}
                   </details>
-                ) : null}
+                )}
               </div>
             );
           })}
-          {filtered.length > limit ? (
+          {filtered.length > limit && (
             <div className="flex justify-center p-2">
               <Button size="xs" variant="ghost" onClick={() => setLimit(limit + 25)}>
                 <T>Show more</T>
               </Button>
             </div>
-          ) : null}
-          {!filtered.length && !choicesQuery.isPending ? (
+          )}
+          {!filtered.length && !choicesQuery.isPending && (
             <p className="p-4 text-sm text-muted-foreground">
               <T>No matching projects</T>
             </p>
-          ) : null}
+          )}
         </div>
-        {!valid || !active.length ? (
+        {(!valid || !active.length) && (
           <p className="text-sm text-warning-foreground">
-            {!active.length || draft.projects.some((p) => !byId.has(p.projectId))
+            {!active.length || draft.projects.some((c) => !byId.has(c.projectId))
               ? gt`Choose an available T3 project.`
               : gt`Check the branch, site path and staging settings for the selected projects.`}
           </p>
-        ) : null}
+        )}
       </section>
       <section className="space-y-3">
         <h3 className="flex items-center gap-2 text-sm font-medium">
@@ -770,20 +770,20 @@ function AutoRunSettings({
         </div>
       </section>
       <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t bg-background py-4">
-        {onCancel ? (
-          <Button variant="outline" disabled={busy} onClick={onCancel}>
+        {p.onCancel && (
+          <Button variant="outline" disabled={p.busy} onClick={p.onCancel}>
             <T>Cancel</T>
           </Button>
-        ) : null}
+        )}
         <Button
           disabled={
-            busy ||
-            (draft.useModel && !canScan) ||
+            p.busy ||
+            (draft.useModel && !p.canScan) ||
             !branchOk ||
             !valid ||
-            (!draft.projects.length && (draft.enabled || !config?.projects.length))
+            (!draft.projects.length && (draft.enabled || !p.config?.projects.length))
           }
-          onClick={() => void onSave(draft)}
+          onClick={() => void p.onSave(draft)}
         >
           <T>Save settings</T>
         </Button>
@@ -792,23 +792,7 @@ function AutoRunSettings({
   );
 }
 
-function ScanResults({
-  briefs,
-  setBriefs,
-  picked,
-  setPicked,
-  navigate,
-  environmentId,
-  runs,
-  canStart,
-  state,
-  config,
-  projects,
-  busy,
-  onOverride,
-}: {
-  environmentId: EnvironmentId;
-  navigate: NavigateAutoRun;
+function ScanResults(p: {
   briefs: Record<string, string>;
   setBriefs: (v: Record<string, string>) => void;
   picked: string[];
@@ -822,72 +806,76 @@ function ScanResults({
   projects: DashboardProps["projects"];
 }) {
   const gt = useGT();
+  const { navigate, project } = useAutoRun();
+  const { complexity: levels } = useAutoRunLabels();
   const format = useClientSettings((s) => s.timestampFormat);
   const [filter, setFilter] = useState("");
   const [detailFilter, setDetailFilter] = useState("");
   const [search, setSearch] = useState("");
 
   const term = search.trim().toLowerCase();
-  const latest = state.history[0];
-  const success = state.history.find((entry) => entry.failure === null);
+  const latest = p.state.history[0];
+  const success = p.state.history.find((entry) => entry.failure === null);
   const applied = new Set(success?.excludedStatuses);
-  const excluded = config.excludedStatuses ?? [];
-  const changed =
-    success &&
-    (applied.size !== excluded.length || excluded.some((status) => !applied.has(status)));
-  const mappings = new Map(config.projects.map((project) => [project.gid, project]));
-  const projectNames = new Map(projects.map((project) => [project.id, project.title]));
-  const results = scanTasks(state, runs);
-  const eligible = results.filter(isAsanaLocalRunnable);
-  const selected = eligible.filter((task) => picked.includes(task.gid));
-  const limit = Math.min(
-    eligible.length,
-    Math.max(0, ASANA_LOCAL_LIMIT - runs.filter(isAsanaLocalActive).length),
+  const excluded = p.config.excludedStatuses ?? [];
+  const changed = Boolean(
+    success && (applied.size !== excluded.length || excluded.some((s) => !applied.has(s))),
   );
-  const locked = busy || Boolean(changed) || latest?.failure !== null;
-  const views = [
-    { key: "", label: gt`All tasks`, matches: () => true },
-    { key: "selectable", label: gt`Available to run`, matches: isAsanaLocalRunnable },
-    {
-      key: "model",
-      label: gt`Model estimates`,
-      matches: (task: AsanaAutoRunTask) => Boolean(task.explanation),
-    },
-    {
-      key: "conflict",
-      label: gt`Task ID conflicts`,
-      matches: (task: AsanaAutoRunTask) => Boolean(task.titleKey),
-    },
-    {
-      key: "work",
-      label: gt`Existing work`,
-      matches: (task: AsanaAutoRunTask) => Boolean(task.work && task.work !== "unchecked"),
-    },
-    {
-      key: "overrides",
-      label: gt`Manual overrides`,
-      matches: (task: AsanaAutoRunTask) => Boolean(task.override),
-    },
-    {
-      key: "incomplete",
-      label: gt`Incomplete checks`,
-      matches: (task: AsanaAutoRunTask) =>
-        task.work === "unchecked" || task.assessment?.reason === "modelFailed",
-    },
+  const mappings = new Map(p.config.projects.map((c) => [c.gid, c]));
+  const pickedSet = new Set(p.picked);
+  const results = scanTasks(p.state, p.runs);
+
+  const views: ReadonlyArray<readonly [string, string, (t: AsanaAutoRunTask) => boolean]> = [
+    ["", gt`All tasks`, () => true],
+    ["selectable", gt`Available to run`, isAsanaLocalRunnable],
+    ["model", gt`Model estimates`, (t) => Boolean(t.explanation)],
+    ["conflict", gt`Task ID conflicts`, (t) => Boolean(t.titleKey)],
+    ["work", gt`Existing work`, (t) => Boolean(t.work && t.work !== "unchecked")],
+    ["overrides", gt`Manual overrides`, (t) => Boolean(t.override)],
+    [
+      "incomplete",
+      gt`Incomplete checks`,
+      (t) => t.work === "unchecked" || t.assessment?.reason === "modelFailed",
+    ],
   ];
-  const view = views.find((item) => item.key === detailFilter) ?? views[0]!;
-  const tasks = results.filter(
-    (task) =>
+  const [, viewLabel, viewMatches] = views.find(([k]) => k === detailFilter) ?? views[0]!;
+
+  let eligibleCount = 0;
+  let filteredCount = 0;
+  const selected: AsanaAutoRunTask[] = [];
+  const grouped: Record<
+    AsanaAutoRunTask["decision"],
+    Array<{ task: AsanaAutoRunTask; runnable: boolean }>
+  > = { candidate: [], review: [], manual: [], skipped: [] };
+  for (const task of results) {
+    const runnable = isAsanaLocalRunnable(task);
+    if (runnable) {
+      eligibleCount++;
+      if (pickedSet.has(task.gid)) selected.push(task);
+    }
+    if (
       (!filter || task.projectGid === filter) &&
-      view.matches(task) &&
+      viewMatches(task) &&
       (!term ||
-        [task.name, task.key, task.titleKey].some((value) => value?.toLowerCase().includes(term))),
+        task.name.toLowerCase().includes(term) ||
+        Boolean(task.key?.toLowerCase().includes(term)) ||
+        Boolean(task.titleKey?.toLowerCase().includes(term)))
+    ) {
+      grouped[task.decision].push({ task, runnable });
+      filteredCount++;
+    }
+  }
+  const limit = Math.min(
+    eligibleCount,
+    Math.max(0, ASANA_LOCAL_LIMIT - p.runs.filter(isAsanaLocalActive).length),
   );
+  const locked = p.busy || changed || latest?.failure !== null;
+
   const groups = [
-    { key: "candidate", label: gt`Low risk`, color: "success" },
-    { key: "review", label: gt`Needs review`, color: "warning" },
-    { key: "manual", label: gt`Manual only`, color: "secondary" },
-    { key: "skipped", label: gt`Skipped`, color: "secondary" },
+    ["candidate", gt`Low risk`, "success"],
+    ["review", gt`Needs review`, "warning"],
+    ["manual", gt`Manual only`, "secondary"],
+    ["skipped", gt`Skipped`, "secondary"],
   ] as const;
   const labels = {
     presentation: gt`Small copy or styling change`,
@@ -918,15 +906,15 @@ function ScanResults({
     pullRequest: gt`Open pull request`,
     unchecked: labels.unchecked,
   };
-  const levels = { low: gt`Low`, medium: gt`Medium`, high: gt`High`, unclear: gt`Unclear` };
+
   return (
     <>
-      {!canStart ? (
+      {!p.canStart && (
         <p role="status" className="text-sm text-muted-foreground">
           <T>You can review tasks here. Local runs require permission.</T>
         </p>
-      ) : null}
-      {latest?.failure ? (
+      )}
+      {latest?.failure && (
         <p
           className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm text-warning-foreground"
           role="alert"
@@ -935,12 +923,12 @@ function ScanResults({
             ? gt`Asana rate limit reached. Try again later.`
             : gt`Scan failed. Check the Asana connection and retry.`}
         </p>
-      ) : null}
-      {changed ? (
+      )}
+      {changed && (
         <p role="status" className="text-xs text-warning-foreground">
           <T>These results use the previous status filters. Scan again to apply your changes.</T>
         </p>
-      ) : null}
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3 border-y py-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {success ? (
@@ -951,55 +939,48 @@ function ScanResults({
               </span>
               <div>
                 <span>{gt`${{ included: success.included }} of ${{ assigned: success.assigned }} assigned tasks included`}</span>
-                {success.excludedStatuses?.length ? (
+                {Boolean(success.excludedStatuses?.length) && (
                   <details className="group mt-1">
                     <summary className="flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
                       <ChevronRightIcon className="size-3 group-open:rotate-90" />
                       {gt`${{ count: success.excludedByStatus ?? 0 }} excluded by status`}
                     </summary>
-                    <p className="mt-1 max-w-xs">{success.excludedStatuses.join(", ")}</p>
+                    <p className="mt-1 max-w-xs">{success.excludedStatuses?.join(", ")}</p>
                   </details>
-                ) : null}
+                )}
               </div>
             </>
           ) : (
             <span>
-              {gt`Included projects`} · {config.projects.length}
+              {gt`Included projects`} · {p.config.projects.length}
             </span>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Select value={detailFilter} onValueChange={(value) => setDetailFilter(value ?? "")}>
-            <SelectTrigger size="sm" className="w-auto max-w-56" aria-label={gt`Filter by check`}>
-              <SelectValue>{view.label}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              {views.map((item) => (
-                <SelectItem key={item.key} value={item.key}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          <Select value={filter} onValueChange={(value) => setFilter(value ?? "")}>
-            <SelectTrigger size="sm" className="w-auto max-w-60" aria-label={gt`Filter by project`}>
-              <SelectValue>{mappings.get(filter)?.name ?? gt`All projects`}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="">{gt`All projects`}</SelectItem>
-              {config.projects.map((item) => (
-                <SelectItem key={item.gid} value={item.gid}>
-                  {item.name}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+          <OptionSelect
+            value={detailFilter}
+            display={viewLabel}
+            label={gt`Filter by check`}
+            options={views.map(([k, l]) => [k, l] as const)}
+            onChange={setDetailFilter}
+          />
+          <OptionSelect
+            value={filter}
+            display={mappings.get(filter)?.name ?? gt`All projects`}
+            label={gt`Filter by project`}
+            wrap="max-w-60"
+            options={[
+              ["", gt`All projects`],
+              ...p.config.projects.map((c) => [c.gid, c.name] as const),
+            ]}
+            onChange={setFilter}
+          />
         </div>
       </div>
-      {success ? (
+      {success && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-sm font-medium">
-            {gt`All tasks`} · {tasks.length}
+            {gt`All tasks`} · {filteredCount}
           </span>
           <div className="w-full sm:w-56">
             <Input
@@ -1012,8 +993,8 @@ function ScanResults({
             />
           </div>
         </div>
-      ) : null}
-      {canStart && success && (eligible.length || picked.length) ? (
+      )}
+      {p.canStart && success && (eligibleCount > 0 || p.picked.length > 0) && (
         <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <Button
@@ -1021,45 +1002,44 @@ function ScanResults({
               variant={detailFilter === "selectable" ? "secondary" : "ghost"}
               onClick={() => setDetailFilter(detailFilter === "selectable" ? "" : "selectable")}
             >
-              <T>Available to run</T> · {eligible.length}
+              <T>Available to run</T> · {eligibleCount}
             </Button>
             <span role="status" className="text-muted-foreground">
               {limit
                 ? gt`${{ count: selected.length }} of ${{ limit }} selected`
                 : gt`All local run slots are in use.`}
             </span>
-            {picked.length ? (
-              <InlineButton onClick={() => setPicked([])}>
+            {p.picked.length > 0 && (
+              <InlineButton onClick={() => p.setPicked([])}>
                 <T>Clear</T>
               </InlineButton>
-            ) : null}
+            )}
           </div>
           <LocalRunSelection
-            briefs={briefs}
-            setBriefs={setBriefs}
-            environmentId={environmentId}
-            config={config}
+            briefs={p.briefs}
+            setBriefs={p.setBriefs}
+            config={p.config}
             scanAt={success.finishedAt}
-            projects={projects}
+            projects={p.projects}
             tasks={selected}
             disabled={locked || selected.length > limit}
             onStarted={() => {
-              setPicked([]);
-              setBriefs({});
+              p.setPicked([]);
+              p.setBriefs({});
               navigate({ tab: "local" });
             }}
           />
         </div>
-      ) : null}
-      {!tasks.length ? (
+      )}
+      {!filteredCount && (
         <div className="flex flex-col items-center gap-2 py-10 text-center text-sm text-muted-foreground">
           <ScanSearchIcon className="size-6" />
-          {state.startedAt !== null ? (
+          {p.state.startedAt !== null ? (
             <Skeleton className="h-2 w-32" />
           ) : success ? (
             <>
               <T>No matching Asana tasks</T>
-              {filter || detailFilter || search ? (
+              {(filter || detailFilter || search) && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -1071,86 +1051,75 @@ function ScanResults({
                 >
                   <T>Clear filters</T>
                 </Button>
-              ) : null}
+              )}
             </>
           ) : (
             <T>Run a scan to preview task decisions.</T>
           )}
         </div>
-      ) : null}
-      {groups.map((group) => {
-        const rows = tasks
-          .filter((task) => task.decision === group.key)
-          .sort((a, b) => Number(isAsanaLocalRunnable(b)) - Number(isAsanaLocalRunnable(a)));
+      )}
+      {groups.map(([key, label, color]) => {
+        const rows = grouped[key];
         if (!rows.length) return null;
+        const ordered = rows.toSorted((a, b) => Number(b.runnable) - Number(a.runnable));
         return (
-          <section key={group.key}>
+          <section key={key}>
             <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
-              {group.label}
-              <Badge variant={group.color}>{rows.length}</Badge>
+              {label}
+              <Badge variant={color}>{ordered.length}</Badge>
             </h3>
             <div className="divide-y rounded-xl border bg-card px-3">
-              {rows.map((task) => {
+              {ordered.map(({ task, runnable }) => {
                 const mapping = mappings.get(task.projectGid);
                 const reason =
                   task.reason === "existing" && task.work
                     ? workLabels[task.work]
                     : labels[task.reason];
-                const title = asanaTaskDisplayTitle({ name: task.name, customId: task.key });
+                const isPicked = pickedSet.has(task.gid);
                 return (
                   <div key={task.gid} className="flex items-start gap-3">
-                    {canStart && isAsanaLocalRunnable(task) ? (
-                      <div className="flex h-[4.25rem] shrink-0 items-center">
+                    <div className="flex h-[4.25rem] shrink-0 items-center">
+                      {p.canStart && runnable ? (
                         <Checkbox
                           variant="contrast"
                           aria-label={gt`Select ${{ task: task.key }}`}
-                          checked={picked.includes(task.gid)}
-                          disabled={
-                            locked || (!picked.includes(task.gid) && selected.length >= limit)
-                          }
+                          checked={isPicked}
+                          disabled={locked || (!isPicked && selected.length >= limit)}
                           onCheckedChange={(checked) =>
-                            setPicked((previous) =>
-                              checked
-                                ? [...previous, task.gid]
-                                : previous.filter((gid) => gid !== task.gid),
+                            p.setPicked((prev) =>
+                              checked ? [...prev, task.gid] : prev.filter((g) => g !== task.gid),
                             )
                           }
                         />
-                      </div>
-                    ) : (
-                      <div className="flex h-[4.25rem] shrink-0 items-center">
+                      ) : (
                         <LockKeyholeIcon
                           aria-hidden="true"
                           className="size-4 text-muted-foreground"
                         />
-                      </div>
-                    )}
+                      )}
+                    </div>
                     <div className="min-w-0 flex-1">
                       <details className="group">
                         <summary className="flex cursor-pointer list-none items-center gap-3 rounded-sm py-3 pr-1 hover:bg-accent/50 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
                           <div className="min-w-0 flex-1">
                             <div className="wrap-anywhere text-sm font-medium group-not-open:truncate">
-                              {title}
+                              {asanaTaskDisplayTitle({ name: task.name, customId: task.key })}
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                              {task.key ? <code>{task.key}</code> : null}
-                              {task.titleKey ? (
+                              {task.key && <code>{task.key}</code>}
+                              {task.titleKey && (
                                 <Badge variant="warning">
                                   {labels.keyConflict} · {task.titleKey}
                                 </Badge>
-                              ) : null}
+                              )}
                               <span className="truncate">{mapping?.name}</span>
-                              {task.status ? (
-                                <span className="truncate">· {task.status}</span>
-                              ) : null}
-                              {isAsanaLocalRunnable(task) && asanaNeedsBrief(task) ? (
+                              {task.status && <span className="truncate">· {task.status}</span>}
+                              {runnable && asanaNeedsBrief(task) && (
                                 <Badge variant="outline">
                                   <T>Brief required</T>
                                 </Badge>
-                              ) : null}
-                              {task.override ? (
-                                <Badge variant="info">{labels.override}</Badge>
-                              ) : null}
+                              )}
+                              {task.override && <Badge variant="info">{labels.override}</Badge>}
                             </div>
                             <p className="mt-1 text-xs text-muted-foreground sm:hidden">{reason}</p>
                           </div>
@@ -1161,56 +1130,54 @@ function ScanResults({
                             {!task.assessment && task.complexity === "unclear" ? (
                               <span className="text-right text-xs text-muted-foreground">{gt`Not scored`}</span>
                             ) : (
-                              <Badge
-                                variant={
-                                  task.complexity === "low"
-                                    ? "success"
-                                    : task.complexity === "medium"
-                                      ? "warning"
-                                      : task.complexity === "high"
-                                        ? "error"
-                                        : "secondary"
-                                }
-                              >
+                              <Badge variant={COMPLEXITY_BADGE[task.complexity]}>
                                 {levels[task.complexity]}
                               </Badge>
                             )}
                           </div>
                           <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground group-open:rotate-90" />
                         </summary>
-                        {task.assessment ? (
+                        {task.assessment && (
                           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2.5 text-xs">
                             <div className="min-w-40 flex-1 space-y-1">
                               <p className="font-medium">
                                 {labels[task.assessment.reason]} ·{" "}
                                 {levels[task.assessment.complexity]}
                               </p>
-                              {task.explanation ? (
+                              {task.explanation && (
                                 <p className="wrap-anywhere text-muted-foreground">
                                   {task.explanation}
                                 </p>
-                              ) : null}
-                              {!isAsanaLocalRunnable(task) &&
-                              task.assessment.complexity === "high" ? (
+                              )}
+                              {!runnable && task.assessment.complexity === "high" && (
                                 <p>
                                   <T>
                                     A complexity override cannot make a high-risk task eligible.
                                   </T>
                                 </p>
-                              ) : null}
-                              {task.work === "unchecked" && task.reason !== "unchecked" ? (
+                              )}
+                              {task.work === "unchecked" && task.reason !== "unchecked" && (
                                 <p>{labels.unchecked}</p>
-                              ) : null}
+                              )}
                             </div>
-                            {success && onOverride ? (
-                              <Select
+                            {success && p.onOverride && (
+                              <OptionSelect
                                 value={task.override ?? ""}
+                                display={task.override ? levels[task.override] : gt`Use estimate`}
+                                label={gt`Override complexity`}
                                 disabled={locked}
-                                onValueChange={(value) => {
-                                  if (value === null || value === (task.override ?? "")) return;
-                                  void onOverride({
-                                    userGid: config.userGid,
-                                    workspaceGid: config.workspaceGid,
+                                wrap="min-w-36"
+                                options={[
+                                  ["", gt`Use estimate`],
+                                  ...(["low", "medium", "high", "unclear"] as const).map(
+                                    (level) => [level, levels[level]] as const,
+                                  ),
+                                ]}
+                                onChange={(value) => {
+                                  if (value === (task.override ?? "")) return;
+                                  void p.onOverride?.({
+                                    userGid: p.config.userGid,
+                                    workspaceGid: p.config.workspaceGid,
                                     scanAt: success.finishedAt,
                                     gid: task.gid,
                                     modifiedAt: task.modifiedAt,
@@ -1218,72 +1185,32 @@ function ScanResults({
                                     complexity: value === "" ? null : (value as AsanaComplexity),
                                   });
                                 }}
-                              >
-                                <SelectTrigger
-                                  size="sm"
-                                  className="w-auto min-w-36"
-                                  aria-label={gt`Override complexity`}
-                                >
-                                  <SelectValue>
-                                    {task.override ? levels[task.override] : gt`Use estimate`}
-                                  </SelectValue>
-                                </SelectTrigger>
-                                <SelectPopup>
-                                  <SelectItem value="">{gt`Use estimate`}</SelectItem>
-                                  {(["low", "medium", "high", "unclear"] as const).map((level) => (
-                                    <SelectItem key={level} value={level}>
-                                      {levels[level]}
-                                    </SelectItem>
-                                  ))}
-                                </SelectPopup>
-                              </Select>
-                            ) : null}
+                              />
+                            )}
                           </div>
-                        ) : null}
+                        )}
                         <div className="flex flex-wrap items-center gap-3 pb-3 text-xs text-muted-foreground">
                           <span className="flex items-center gap-1">
                             <FolderGit2Icon className="size-3.5" />
-                            {(mapping && projectNames.get(mapping.projectId)) ||
-                              gt`Project unavailable`}
+                            {mapping ? project(mapping.projectId) : gt`Project unavailable`}
                           </span>
-                          {task.branch ? (
+                          {task.branch && (
                             <code className="flex items-center gap-1 break-all">
                               <GitBranchIcon className="size-3.5 shrink-0" />
                               {task.branch}
                             </code>
-                          ) : null}
-                          <InlineButton
-                            render={
-                              <a
-                                href={`https://app.asana.com/0/${encodeURIComponent(task.projectGid)}/${encodeURIComponent(task.gid)}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              />
-                            }
-                          >
-                            <T>Open in Asana</T>
-                            <ArrowUpRightIcon className="size-3.5" />
-                          </InlineButton>
+                          )}
+                          <AsanaTaskLink projectGid={task.projectGid} gid={task.gid} withIcon />
                         </div>
                       </details>
-                      {picked.includes(task.gid) && canStart && isAsanaLocalRunnable(task) ? (
-                        <label className="grid gap-1.5 pb-3 text-xs">
-                          {asanaNeedsBrief(task)
-                            ? gt`Clarify the scope to continue`
-                            : gt`Instructions (optional)`}
-                          <Textarea
-                            size="sm"
-                            rows={2}
-                            maxLength={2000}
-                            required={asanaNeedsBrief(task)}
-                            placeholder={gt`Describe the change and how to verify it.`}
-                            value={briefs[task.gid] ?? ""}
-                            onChange={(event) =>
-                              setBriefs({ ...briefs, [task.gid]: event.currentTarget.value })
-                            }
-                          />
-                        </label>
-                      ) : null}
+                      {isPicked && p.canStart && runnable && (
+                        <BriefField
+                          task={task}
+                          className="grid gap-1.5 pb-3 text-xs"
+                          value={p.briefs[task.gid] ?? ""}
+                          onChange={(v) => p.setBriefs({ ...p.briefs, [task.gid]: v })}
+                        />
+                      )}
                     </div>
                   </div>
                 );
@@ -1292,7 +1219,520 @@ function ScanResults({
           </section>
         );
       })}
-      <ScanHistory state={state} />
+      <ScanHistory state={p.state} />
     </>
+  );
+}
+
+function BatchProgress({ batch, projectName }: { batch: AsanaBatch; projectName: string }) {
+  const gt = useGT();
+  const { navigate } = useAutoRun();
+  const { deployment: labels } = useAutoRunLabels();
+  const [map, setMap] = useState(true);
+  const stage = batch.deployment;
+  const rows = batch.tasks;
+  const ok = batch.status === "passed";
+  const pending = isAsanaBatchActive(batch);
+  const checks = rows.map((task) => {
+    const failure = Boolean(
+      task.stagingFailure || (!stage && ["failed", "conflict", "changed"].includes(task.status)),
+    );
+    const success = stage
+      ? task.stagingEvidence?.revision === stage.commit
+      : task.status === "passed";
+    const label = failure
+      ? gt`Failed`
+      : success
+        ? gt`Passed`
+        : pending
+          ? gt`Pending`
+          : gt`Not verified`;
+    const Icon = failure ? CircleAlertIcon : success ? CircleCheckIcon : ClockIcon;
+    const tone = success
+      ? "text-success"
+      : failure
+        ? "text-warning-foreground"
+        : "text-muted-foreground";
+    return { task, label, Icon, success, tone };
+  });
+  const passed = checks.filter((c) => c.success).length;
+  return (
+    <section className="space-y-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-base font-semibold">
+          <T>Batch progress</T>
+        </h3>
+        {rows.length <= 4 && (
+          <ToggleGroup
+            aria-label={gt`Batch progress`}
+            value={[map ? "map" : "list"]}
+            onValueChange={([v]) => v && setMap(v === "map")}
+          >
+            <ToggleGroupItem value="map">
+              <T>Map</T>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="list">
+              <T>List</T>
+            </ToggleGroupItem>
+          </ToggleGroup>
+        )}
+        <span className="ms-auto truncate text-xs text-muted-foreground">
+          {projectName} · {batch.stagingBranch}
+        </span>
+      </div>
+      <div className="divide-y overflow-hidden rounded-xl border bg-card">
+        {!map || rows.length > 4 ? (
+          <div className="divide-y">
+            {checks.map(({ task, label, Icon, tone }) => (
+              <button
+                key={task.threadId}
+                type="button"
+                onClick={() => navigate({ ...reportView(batch), taskId: task.threadId })}
+                className="flex w-full items-center gap-2 px-4 py-3 text-start text-sm hover:bg-muted focus-visible:outline-ring"
+              >
+                <code className="text-xs">{task.key}</code>
+                <span className="min-w-0 flex-1 truncate">{taskTitle(task)}</span>
+                <Icon className={`size-4 ${tone}`} />
+                {label}
+                <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-2 bg-muted/20 p-3">
+            <div className="grid grid-cols-4 text-center text-xs text-muted-foreground">
+              <span>
+                <T>Worktrees</T>
+              </span>
+              <span>
+                <T>Local batch</T>
+              </span>
+              <span>
+                <T>Staging</T>
+              </span>
+              <span>{stage ? gt`Site checks` : gt`Local checks`}</span>
+            </div>
+            <div className="grid grid-cols-4 items-center gap-2">
+              <div className="flex flex-col items-center gap-1.5">
+                {rows.map((t) => (
+                  <button
+                    key={t.threadId}
+                    type="button"
+                    aria-label={`${t.key} · ${t.branch}`}
+                    onClick={() => navigate({ tab: "local", id: t.threadId })}
+                    className="flex min-h-8 max-w-full items-center gap-1.5 rounded-lg border border-input bg-card px-2 text-xs hover:bg-popover focus-visible:outline-ring"
+                  >
+                    <GitBranchIcon className="hidden size-3.5 shrink-0 text-muted-foreground @xl:block" />
+                    <code className="truncate">{t.key}</code>
+                  </button>
+                ))}
+              </div>
+              {(
+                [
+                  [
+                    "local",
+                    LayersIcon,
+                    ok ? gt`Passed` : pending ? gt`Testing locally` : gt`Check required`,
+                    ok,
+                  ],
+                  [
+                    "staging",
+                    CloudUploadIcon,
+                    stage ? labels[stage.status] : gt`Not deployed`,
+                    Boolean(stage?.verifiedAt),
+                  ],
+                ] as const
+              ).map(([step, Icon, text, done]) => (
+                <div key={step} className="flex justify-center">
+                  <button
+                    type="button"
+                    aria-label={text}
+                    onClick={() =>
+                      navigate({
+                        tab: step === "staging" && ok ? "staging" : "batches",
+                        id: batch.id,
+                      })
+                    }
+                    className="relative flex min-h-9 max-w-full items-center justify-center gap-2 rounded-lg border border-input bg-popover px-3 py-1 text-xs shadow-xs hover:border-muted-foreground focus-visible:outline-ring"
+                  >
+                    <Icon className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="hidden min-w-0 wrap-anywhere @xl:block">{text}</span>
+                    {done && (
+                      <span className="absolute -bottom-1 right-2 size-2 rounded-full bg-success ring-2 ring-card" />
+                    )}
+                  </button>
+                </div>
+              ))}
+              <div className="flex flex-col items-center gap-1.5">
+                {checks.map(({ task, Icon, tone, label }) => (
+                  <button
+                    key={task.threadId}
+                    type="button"
+                    aria-label={`${task.key} · ${label}`}
+                    onClick={() => navigate({ ...reportView(batch), taskId: task.threadId })}
+                    className="flex min-h-8 max-w-full items-center gap-1 rounded-lg border border-input bg-card px-2 text-xs hover:bg-popover focus-visible:outline-ring"
+                  >
+                    <Icon className={`size-3.5 shrink-0 ${tone}`} />
+                    <code className="truncate">{task.key}</code>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <span className="size-1.5 rounded-full bg-success" />
+            {gt`${{ count: rows.length }} approved`}
+          </span>
+          <span aria-live="polite">
+            {stage
+              ? gt`${{ passed }} of ${{ total: rows.length }} verified on staging`
+              : gt`${{ passed }} of ${{ total: rows.length }} passed locally`}
+          </span>
+          <span className="ms-auto">
+            <InlineButton
+              tone="muted"
+              touchTarget="padded"
+              onClick={() => navigate(reportView(batch))}
+            >
+              <T>View report</T>
+              <ChevronRightIcon className="size-3.5" />
+            </InlineButton>
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function AsanaOverview(p: {
+  state: AsanaAutoRunState;
+  runs: readonly AsanaLocalRun[];
+  batches: readonly AsanaBatch[];
+  controls: ReactNode;
+  schedule: ReactNode;
+  workspace: string;
+}) {
+  const gt = useGT();
+  const { navigate, project } = useAutoRun();
+  const format = useClientSettings((s) => s.timestampFormat);
+  const latest = p.state.history[0];
+  const available = scanTasks(p.state, p.runs).filter(isAsanaLocalRunnable);
+  const needsBrief = available.filter(asanaNeedsBrief).length;
+
+  const seenTargets = new Set<string>();
+  const currentSet = new Set<AsanaBatch>();
+  const testedApprovals = new Set<string>();
+  const completed: AsanaBatch[] = [];
+  let featured: AsanaBatch | undefined;
+  for (const b of p.batches) {
+    if (b.deployment?.verifiedAt) completed.push(b);
+    if (b.mode === "test") {
+      if (b.status !== "stopped")
+        for (const t of b.tasks)
+          if (t.approvedAt !== undefined) testedApprovals.add(`${t.threadId}\0${t.approvedAt}`);
+      const key = `${b.projectId}\0${b.stagingBranch}`;
+      if (!seenTargets.has(key)) {
+        seenTargets.add(key);
+        currentSet.add(b);
+        if (!featured || (isAsanaBatchActive(b) && !isAsanaBatchActive(featured))) featured = b;
+      }
+    }
+  }
+  const activeReports = p.batches.filter((b) => isAsanaBatchActive(b) && b !== featured);
+  const attention = p.batches.filter(
+    (b) =>
+      !isAsanaBatchActive(b) &&
+      ((currentSet.has(b) &&
+        (b.status === "blocked" ||
+          b.deployment?.status === "blocked" ||
+          b.deployment?.status === "stopped")) ||
+        (b.deployment?.verifiedAt && b.tasks.some((t) => !t.prNumber))),
+  );
+  const review: AsanaLocalRun[] = [];
+  const active: AsanaLocalRun[] = [];
+  const approved: AsanaLocalRun[] = [];
+  for (const r of p.runs) {
+    if (isAsanaLocalActive(r)) active.push(r);
+    else if (r.status === "review" || r.status === "blocked" || r.status === "failed")
+      review.push(r);
+    else if (
+      r.site &&
+      r.status === "approved" &&
+      !testedApprovals.has(`${r.threadId}\0${r.updatedAt}`)
+    )
+      approved.push(r);
+  }
+
+  const attentionRows: Array<{
+    key: string;
+    icon: ReactNode;
+    title: string;
+    subtitle: string;
+    cta: ReactNode;
+    onClick: () => void;
+  }> = [
+    ...attention.map((b) => {
+      const failed = b.tasks.find(
+        (t) => t.stagingFailure || t.status === "failed" || t.status === "conflict",
+      );
+      const deliver = Boolean(b.deployment?.verifiedAt);
+      return {
+        key: b.id,
+        icon: deliver ? (
+          <PullRequestGlyph.pullRequest className="size-4 text-muted-foreground" />
+        ) : (
+          <CircleAlertIcon className="size-4 text-warning-foreground" />
+        ),
+        title: failed
+          ? `${failed.key} · ${taskTitle(failed)}`
+          : `${project(b.projectId)} · ${b.tasks.map((t) => t.key).join(", ")}`,
+        subtitle:
+          (failed ? `${project(b.projectId)} · ` : "") +
+          (deliver
+            ? gt`Review drafts and pull requests`
+            : failed?.stagingFailure
+              ? failed.stagingFailure.device === "mobile"
+                ? gt`Mobile check failed on staging`
+                : gt`Desktop check failed on staging`
+              : b.deployment?.status === "stopped"
+                ? gt`Verification stopped`
+                : gt`Check required`),
+        cta: deliver ? gt`Review delivery` : failed ? gt`Review failure` : gt`View report`,
+        onClick: () => navigate(reportView(b)),
+      };
+    }),
+    ...review.map((r) => ({
+      key: r.threadId,
+      icon:
+        r.status === "review" ? (
+          <MonitorCheckIcon className="size-4 text-success" />
+        ) : (
+          <CircleAlertIcon className="size-4 text-warning-foreground" />
+        ),
+      title: `${r.key} · ${taskTitle(r)}`,
+      subtitle: `${project(r.projectId)} · ${r.status === "review" ? gt`Local checks passed, awaiting approval` : gt`Check required`}`,
+      cta: r.status === "review" ? gt`Review changes` : gt`View run`,
+      onClick: () => navigate({ tab: "local", id: r.threadId }),
+    })),
+    ...(approved.length
+      ? [
+          {
+            key: "approved",
+            icon: <LayersIcon className="size-4 text-muted-foreground" />,
+            title: gt`${{ count: approved.length }} approved`,
+            subtitle: approved.map((r) => r.key).join(", "),
+            cta: <T>Review batch</T>,
+            onClick: () => navigate({ tab: "batches" }),
+          },
+        ]
+      : []),
+  ];
+
+  const runningRows = [
+    ...activeReports.map((b) => ({
+      key: b.id,
+      label: `${project(b.projectId)} · ${b.tasks.map((t) => t.key).join(", ")}`,
+      status: b.mode === "check" ? gt`Conflict check` : gt`Running`,
+      onClick: () => navigate(reportView(b)),
+    })),
+    ...active.map((r) => ({
+      key: r.threadId,
+      label: `${r.key} · ${r.name}`,
+      status:
+        r.status === "preparing"
+          ? gt`Preparing worktree`
+          : r.status === "verifying"
+            ? gt`Verifying locally`
+            : gt`Running`,
+      onClick: () => navigate({ tab: "local", id: r.threadId }),
+    })),
+  ];
+
+  return (
+    <>
+      {attentionRows.length > 0 && (
+        <section className="space-y-2.5">
+          <h3 className="flex items-center gap-2 text-base font-semibold">
+            <T>Needs attention</T>
+            <Badge variant="secondary">{attentionRows.length}</Badge>
+          </h3>
+          <div className="divide-y rounded-xl border bg-card">
+            {attentionRows.map((row, i) => (
+              <div key={row.key} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                {row.icon}
+                <div className="min-w-36 flex-1 text-sm">
+                  <p className="wrap-anywhere font-medium">{row.title}</p>
+                  <p className="mt-1 truncate text-xs text-muted-foreground">{row.subtitle}</p>
+                </div>
+                <Button size="sm" variant={i === 0 ? "default" : "outline"} onClick={row.onClick}>
+                  {row.cta}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {runningRows.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="flex items-center gap-2 text-base font-semibold">
+            <ActivityIcon className="size-4" />
+            <T>Running</T>
+            <Badge variant="secondary">{runningRows.length}</Badge>
+          </h3>
+          <div className="divide-y rounded-xl border bg-card">
+            {runningRows.map((row) => (
+              <button
+                key={row.key}
+                type="button"
+                onClick={row.onClick}
+                className="flex w-full items-center gap-3 px-4 py-3 text-start text-sm hover:bg-muted"
+              >
+                <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                <Badge variant="info">{row.status}</Badge>
+                <ChevronRightIcon className="size-4" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {featured && (
+        <BatchProgress
+          key={featured.id}
+          batch={featured}
+          projectName={project(featured.projectId)}
+        />
+      )}
+      {Boolean(p.state.config?.projects.length) && (
+        <section className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold">
+              <T>Assigned tasks</T>
+            </h3>
+            {p.controls}
+          </div>
+          <div className="divide-y rounded-xl border bg-card text-sm">
+            <div className="flex items-center gap-3 px-4 py-3">
+              <ClockIcon className="size-4 shrink-0 text-muted-foreground" />
+              <div>
+                <div className="font-medium">{p.schedule}</div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {p.workspace} · <T>Included projects</T> · {p.state.config?.projects.length} ·{" "}
+                  <T>Excluded statuses</T> · {p.state.config?.excludedStatuses?.length ?? 0}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <ListChecksIcon className="size-4 text-muted-foreground" />
+              <div className="min-w-36 flex-1">
+                <div className="font-medium">
+                  {latest?.failure
+                    ? gt`Scan failed`
+                    : latest
+                      ? gt`${{ count: available.length }} available to run`
+                      : gt`Run a scan to preview task decisions.`}
+                </div>
+                {latest && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {formatDateTimeTimestamp(new Date(latest.finishedAt).toISOString(), format)} ·{" "}
+                    {latest.failure
+                      ? latest.failure === "rate-limited"
+                        ? gt`Asana rate limit reached. Try again later.`
+                        : gt`Check the Asana connection and retry.`
+                      : gt`${{ count: latest.assigned }} assigned`}
+                    {!latest.failure && needsBrief
+                      ? ` · ${gt`Brief required`} · ${needsBrief}`
+                      : null}
+                  </p>
+                )}
+              </div>
+              {latest && (
+                <Button size="sm" variant="outline" onClick={() => navigate({ tab: "triage" })}>
+                  <T>Review tasks</T>
+                  <ChevronRightIcon />
+                </Button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+      {(completed.length > 0 || p.state.history.length > 0) && (
+        <section className="space-y-2.5">
+          <h3 className="text-base font-semibold">
+            <T>History</T>
+          </h3>
+          <div className="divide-y rounded-xl border bg-card text-sm">
+            {completed.length > 0 && (
+              <details className="group">
+                <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3">
+                  <ChevronRightIcon className="size-4 text-muted-foreground group-open:rotate-90" />
+                  <T>Completed batches</T>
+                  <Badge variant="secondary">{completed.length}</Badge>
+                </summary>
+                {completed.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className="flex w-full flex-wrap items-center gap-2 border-t px-4 py-3 text-start hover:bg-accent"
+                    onClick={() => navigate(reportView(b))}
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {project(b.projectId)} · {b.tasks.map((t) => t.key).join(", ")}
+                    </span>
+                    <span className="text-xs text-muted-foreground">{gt`${{ open: b.tasks.filter((t) => t.prNumber).length }} of ${{ total: b.tasks.length }} PRs open`}</span>
+                    <ChevronRightIcon className="size-4" />
+                  </button>
+                ))}
+              </details>
+            )}
+            <ScanHistory state={p.state} />
+          </div>
+        </section>
+      )}
+      <p className="flex gap-2 text-xs text-muted-foreground">
+        <ShieldCheckIcon className="size-4 shrink-0" />
+        <T>
+          Scheduled scans only read assignments. You confirm each local run, staging push and pull
+          request.
+        </T>
+      </p>
+    </>
+  );
+}
+
+function ScanHistory({ state }: { state: AsanaAutoRunState }) {
+  const gt = useGT();
+  const format = useClientSettings((s) => s.timestampFormat);
+  if (!state.history.length) return null;
+  return (
+    <details className="group">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
+        <HistoryIcon className="size-4 text-muted-foreground" />
+        <T>Scan history</T>
+        <Badge variant="secondary">{state.history.length}</Badge>
+        <ChevronRightIcon className="ml-auto size-4 group-open:rotate-90" />
+      </summary>
+      <div className="divide-y">
+        {state.history.map((run) => (
+          <div
+            key={run.startedAt}
+            className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-muted-foreground"
+          >
+            <span>{formatDateTimeTimestamp(new Date(run.finishedAt).toISOString(), format)}</span>
+            <span>{run.trigger === "manual" ? gt`Manual` : gt`Scheduled`}</span>
+            {run.failure ? (
+              <Badge variant="error">
+                <T>Failed</T>
+              </Badge>
+            ) : (
+              <span>
+                {gt`Low risk`} · {run.candidates} / {run.included}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }

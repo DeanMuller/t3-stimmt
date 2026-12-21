@@ -34,10 +34,9 @@ const decisionFor = (c: AsanaComplexity) =>
   c === "low" ? "candidate" : c === "high" ? "manual" : "review";
 
 function assess(task: AsanaTaskSummary, detail: AsanaTaskDetail): AsanaAssessment {
-  const request = task.name + " " + task.notes;
-  if (SENSITIVE.test(request))
-    return { complexity: "high", decision: "manual", reason: "restricted" };
-  let ctx = request;
+  const req = `${task.name} ${task.notes}`;
+  if (SENSITIVE.test(req)) return { complexity: "high", decision: "manual", reason: "restricted" };
+  let ctx = req;
   for (const t of task.tags) ctx += " " + t.name;
   for (const c of detail.comments) ctx += " " + c.text;
   for (const s of detail.subtasks) ctx += " " + s.name;
@@ -49,7 +48,7 @@ function assess(task: AsanaTaskSummary, detail: AsanaTaskDetail): AsanaAssessmen
     return { complexity: "unclear", decision: "review", reason: "dependency" };
   if (task.numSubtasks > 0 || SHARED.test(ctx))
     return { complexity: "medium", decision: "review", reason: "shared" };
-  if (PRESENTATION.test(task.name) && request.length < 700 && task.notes.trim().length > 0)
+  if (PRESENTATION.test(task.name) && req.length < 700 && task.notes.trim())
     return { complexity: "low", decision: "candidate", reason: "presentation" };
   return { complexity: "unclear", decision: "review", reason: "unclear" };
 }
@@ -88,7 +87,7 @@ export function asanaCandidates(
         ? "unmapped"
         : null;
     if (!reason) {
-      let status = (task.status ?? "") + " " + (task.assigneeSectionName ?? "");
+      let status = `${task.status ?? ""} ${task.assigneeSectionName ?? ""}`;
       for (const tag of task.tags) status += " " + tag.name;
       for (const m of task.memberships)
         if (m.section && selected.has(m.project.gid)) status += " " + m.section.name;
@@ -158,25 +157,22 @@ export function withModelAssessment(
   const prior = task.assessment;
   if (!prior || prior.decision === "manual" || prior.reason === "dependency") return task;
   const explanation = result?.explanation.trim().replace(/\s+/g, " ").slice(0, 240);
-  if (!result || !explanation) {
-    const assessment: AsanaAssessment = {
-      complexity: "unclear",
-      decision: "review",
-      reason: "modelFailed",
-    };
-    return { ...task, ...assessment, assessment };
-  }
-  // An estimate can raise risk. A low estimate still needs a narrow, explicit presentation change.
-  const complexity =
-    result.complexity === "low" && prior.decision !== "candidate"
-      ? prior.complexity
-      : result.complexity;
-  const assessment: AsanaAssessment = {
-    complexity,
-    decision: decisionFor(complexity),
-    reason: complexity === result.complexity ? "model" : prior.reason,
-    explanation,
-  };
+  const assessment: AsanaAssessment =
+    !result || !explanation
+      ? { complexity: "unclear", decision: "review", reason: "modelFailed" }
+      : (() => {
+          // An estimate can raise risk. A low estimate still needs a narrow, explicit presentation change.
+          const complexity =
+            result.complexity === "low" && prior.decision !== "candidate"
+              ? prior.complexity
+              : result.complexity;
+          return {
+            complexity,
+            decision: decisionFor(complexity),
+            reason: complexity === result.complexity ? "model" : prior.reason,
+            explanation,
+          };
+        })();
   return { ...task, ...assessment, assessment };
 }
 
@@ -191,6 +187,7 @@ export function applyAsanaDecision(
   if (work === "unchecked")
     return base.decision === "manual" ? row : { ...row, decision: "review", reason: "unchecked" };
   if (work) return { ...row, decision: "skipped", reason: "existing" };
-  if (!override || LOCKED_REASONS.has(base.reason)) return row;
-  return { ...row, reason: "override", decision: decisionFor(override) };
+  return !override || LOCKED_REASONS.has(base.reason)
+    ? row
+    : { ...row, reason: "override", decision: decisionFor(override) };
 }

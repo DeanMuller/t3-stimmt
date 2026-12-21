@@ -1,15 +1,13 @@
 import { T, useGT } from "gt-react";
-import { useId, useState } from "react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
   CheckIcon,
-  ChevronRightIcon,
   ChevronLeftIcon,
+  ChevronRightIcon,
   CircleCheckIcon,
   CloudUploadIcon,
   CodeXmlIcon,
-  CopyIcon,
   FileTextIcon,
   GitBranchIcon,
   ImagesIcon,
@@ -20,68 +18,124 @@ import {
   RotateCcwIcon,
   ScanEyeIcon,
 } from "lucide-react";
-import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { useState } from "react";
+
 import { cn } from "~/lib/utils";
 import { asanaPreviewStages, type AsanaPreviewStage } from "~/state/asana";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { AsanaIcon } from "../Icons";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   Dialog,
-  DialogPopup,
-  DialogHeader,
-  DialogTitle,
   DialogDescription,
+  DialogHeader,
   DialogPanel,
+  DialogPopup,
+  DialogTitle,
   DialogTrigger,
 } from "../ui/dialog";
+import { CopyTextButton } from "./asanaAutoRunUi";
 
-const batch = [
-  {
-    key: "MI-315",
-    project: "Mira Store",
-    name: "Fix mobile filter spacing",
-    pr: 513,
-    draft:
-      "The mobile filters now have more space between controls. I checked the collection page on desktop and mobile, locally and on staging.",
-  },
-  {
-    key: "MI-318",
-    project: "Mira Store",
-    name: "Align sale badges",
-    pr: 514,
-    draft:
-      "The sale badges now align across the product grid. I checked both layouts locally and on staging. The screenshots show the updated collection page.",
-  },
-  {
-    key: "MI-320",
-    project: "Mira Store",
-    name: "Show the selected size",
-    pr: 515,
-    draft:
-      "The product page now shows the selected size next to the colour. I checked the label on desktop and mobile, locally and on staging.",
-  },
+type Example = readonly [key: string, project: string, name: string, pr: number, draft: string];
+const SAMPLE_BATCH: readonly Example[] = [
+  [
+    "MI-315",
+    "Mira Store",
+    "Fix mobile filter spacing",
+    513,
+    "The mobile filters now have more space between controls. I checked the collection page on desktop and mobile, locally and on staging.",
+  ],
+  [
+    "MI-318",
+    "Mira Store",
+    "Align sale badges",
+    514,
+    "The sale badges now align across the product grid. I checked both layouts locally and on staging. The screenshots show the updated collection page.",
+  ],
+  [
+    "MI-320",
+    "Mira Store",
+    "Show the selected size",
+    515,
+    "The product page now shows the selected size next to the colour. I checked the label on desktop and mobile, locally and on staging.",
+  ],
 ];
-const previous = [
-  {
-    key: "FO-119",
-    project: "Forma",
-    name: "Show delivery time in cart",
-    pr: 284,
-    draft:
-      "The cart now shows the estimated delivery time below the product name. I checked the cart locally and on staging at desktop and mobile widths.",
-  },
-  {
-    key: "MI-309",
-    project: "Mira Store",
-    name: "Clarify the stock label",
-    pr: 512,
-    draft:
-      "The product page now shows the current stock status beside the selected size. I checked the label locally and on staging at both widths.",
-  },
+const SAMPLE_PREVIOUS: readonly Example[] = [
+  [
+    "FO-119",
+    "Forma",
+    "Show delivery time in cart",
+    284,
+    "The cart now shows the estimated delivery time below the product name. I checked the cart locally and on staging at desktop and mobile widths.",
+  ],
+  [
+    "MI-309",
+    "Mira Store",
+    "Clarify the stock label",
+    512,
+    "The product page now shows the current stock status beside the selected size. I checked the label locally and on staging at both widths.",
+  ],
 ];
-type Example = (typeof batch)[number];
+const MOCK_CARD = {
+  "FO-119": [
+    "forma.",
+    "CART (1)",
+    "Sola table lamp",
+    "Clay / Ø 24 cm · Delivery in 2–3 days",
+    "Continue to checkout",
+    true,
+  ],
+  "MI-315": [
+    "mira.",
+    "SHOP / BAG",
+    "Essentials",
+    "Filters + · SALE · € 29.00",
+    "Terra tee · Forest tee",
+    false,
+  ],
+  "MI-318": [
+    "mira.",
+    "SHOP / BAG",
+    "Essentials",
+    "Filters + · SALE · € 29.00",
+    "Terra tee · Forest tee",
+    false,
+  ],
+  default: ["mira.", "SHOP / BAG", "Terra tee", "Rust / M · In stock", "Add to bag", false],
+} as const;
+
+const Mark = ({ project }: { project: string }) => (
+  <span
+    aria-hidden
+    className={cn(
+      "grid size-5 shrink-0 place-items-center rounded text-xs font-bold",
+      project === "Forma" ? "bg-warning/20 text-warning-foreground" : "bg-success/20 text-success",
+    )}
+  >
+    {project[0]}
+  </span>
+);
+
+const PreviewTask = ({
+  project,
+  name,
+  taskKey,
+}: {
+  project: string;
+  name: string;
+  taskKey: string;
+}) => (
+  <>
+    <Mark project={project} />
+    <span className="min-w-0 flex-1 text-left">
+      <span className="block text-sm font-medium">{name}</span>
+      <span className="block text-xs text-muted-foreground">
+        <code>{taskKey}</code> · {project}
+      </span>
+    </span>
+  </>
+);
 
 export default function AsanaBatchPreview({
   prefix,
@@ -95,10 +149,10 @@ export default function AsanaBatchPreview({
   onChange: (next: AsanaPreviewStage | null) => void;
 }) {
   const gt = useGT();
-
   const index = asanaPreviewStages.indexOf(stage);
   const complete = stage === "complete";
-  const completed = complete ? [...batch, ...previous] : previous;
+  const completed = complete ? [...SAMPLE_BATCH, ...SAMPLE_PREVIOUS] : SAMPLE_PREVIOUS;
+  const branch = (key: string) => prefix + key + suffix;
   const stepLabels = [
     gt`Creating worktrees and applying changes`,
     gt`Checking each branch locally`,
@@ -108,14 +162,39 @@ export default function AsanaBatchPreview({
     gt`Opening pull requests to master`,
     gt`Ready for review`,
   ];
-  const branch = (item: Example) => prefix + item.key + suffix;
-  const move = (next: AsanaPreviewStage) => onChange(next);
   const decision =
     stage === "local"
       ? gt`Simulate approval and staging push`
       : stage === "draft"
         ? gt`Simulate PR confirmations`
         : null;
+  const reviewItems = [
+    [
+      "FO-122",
+      "Forma",
+      "Remember the selected size",
+      gt`Medium`,
+      gt`Scope needs clarification`,
+      "Should the size persist across visits or just on this page?",
+    ],
+    [
+      "MI-322",
+      "Mira Store",
+      "Change VAT rounding",
+      gt`High`,
+      gt`Manual only`,
+      "A change in tax calculation needs a manual review before implementation.",
+    ],
+  ] as const;
+  const steps = [
+    [gt`Code`, CodeXmlIcon],
+    [gt`Local`, MonitorCheckIcon],
+    [gt`Deploy`, CloudUploadIcon],
+    [gt`Staging`, ScanEyeIcon],
+    [gt`Draft`, FileTextIcon],
+    [gt`PR`, PullRequestGlyph.pullRequest],
+  ] as const;
+
   return (
     <section className="@container/preview mx-auto flex w-full max-w-4xl flex-col gap-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -142,14 +221,14 @@ export default function AsanaBatchPreview({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-medium">
             {complete ? gt`Completed` : gt`Running`}
-            <Badge variant={complete ? "success" : "info"}>{batch.length}</Badge>
+            <Badge variant={complete ? "success" : "info"}>{SAMPLE_BATCH.length}</Badge>
           </h3>
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
               size="icon-sm"
               variant="ghost"
               aria-label={gt`Restart preview`}
-              onClick={() => move("code")}
+              onClick={() => onChange("code")}
             >
               <RotateCcwIcon />
             </Button>
@@ -158,14 +237,14 @@ export default function AsanaBatchPreview({
               variant="outline"
               aria-label={gt`Previous step`}
               disabled={index === 0}
-              onClick={() => move(asanaPreviewStages[index - 1]!)}
+              onClick={() => onChange(asanaPreviewStages[index - 1]!)}
             >
               <ChevronLeftIcon />
             </Button>
             <Button
               size="sm"
               disabled={complete}
-              onClick={() => move(asanaPreviewStages[index + 1]!)}
+              onClick={() => onChange(asanaPreviewStages[index + 1]!)}
             >
               <span className="hidden @2xl/preview:inline">{decision ?? gt`Next step`}</span>
               <span className="@2xl/preview:hidden">{gt`Next step`}</span>
@@ -173,19 +252,19 @@ export default function AsanaBatchPreview({
             </Button>
           </div>
         </div>
-        {decision ? (
+        {decision && (
           <p role="status" className="text-xs text-muted-foreground @2xl/preview:hidden">
             {decision}
           </p>
-        ) : null}
+        )}
         <div className="overflow-hidden rounded-xl border">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-3 text-xs">
             <div className="flex items-center gap-2">
               <LayersIcon className="size-4" />
               <strong className="font-medium">{gt`Batch #${{ number: 18 }}`}</strong>
               <span className="mx-1 h-3 border-l" />
-              <ProjectMark project={batch[0]!.project} />
-              {batch[0]!.project}
+              <Mark project={SAMPLE_BATCH[0]![1]} />
+              {SAMPLE_BATCH[0]![1]}
             </div>
             <div
               aria-live="polite"
@@ -194,17 +273,17 @@ export default function AsanaBatchPreview({
                 complete ? "text-success" : "text-info-foreground",
               )}
             >
-              {complete ? <CircleCheckIcon className="size-4" /> : null}
+              {complete && <CircleCheckIcon className="size-4" />}
               {stepLabels[index]}
             </div>
           </div>
-          <div className="grid gap-3 px-4 py-4 @min-[36rem]/preview:grid-cols-[minmax(0,0.8fr)_minmax(0,1.8fr)]">
-            <div className="flex flex-col gap-3 @min-[36rem]/preview:grid @min-[36rem]/preview:auto-rows-fr @min-[36rem]/preview:items-center @min-[36rem]/preview:gap-0 @min-[36rem]/preview:pt-6">
-              {batch.map((item) => (
-                <div key={item.key} className="space-y-1">
-                  <div className="text-sm font-medium">{item.name}</div>
+          <div className="grid gap-4 p-4 @min-[36rem]/preview:grid-cols-[minmax(0,0.85fr)_minmax(0,1.6fr)]">
+            <div className="flex flex-col justify-between gap-2.5">
+              {SAMPLE_BATCH.map(([key, , name]) => (
+                <div key={key} className="space-y-0.5">
+                  <div className="text-sm font-medium">{name}</div>
                   <div className="flex items-center gap-2 text-xs">
-                    <code className="text-muted-foreground">{item.key}</code>
+                    <code className="text-muted-foreground">{key}</code>
                     <Badge size="sm" variant="success">
                       <T>Low</T>
                     </Badge>
@@ -212,13 +291,49 @@ export default function AsanaBatchPreview({
                 </div>
               ))}
             </div>
-            <BatchGraph index={index} onChange={move} />
+            <div className="grid grid-cols-6 items-center gap-1 rounded-lg bg-muted/30 p-2">
+              {steps.map(([label, Icon], i) => {
+                const done = i < index;
+                const active = i === index;
+                const NodeIcon = done ? CheckIcon : Icon;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => onChange(asanaPreviewStages[i]!)}
+                    aria-current={active ? "step" : undefined}
+                    className="flex min-w-0 cursor-pointer flex-col items-center gap-2 rounded-md py-2 hover:bg-accent/40 focus-visible:outline-ring"
+                  >
+                    <span
+                      className={cn(
+                        "wrap-anywhere text-center text-2xs @min-[36rem]/preview:text-xs",
+                        active ? "font-semibold text-info-foreground" : "text-muted-foreground",
+                      )}
+                    >
+                      {label}
+                    </span>
+                    <span
+                      className={cn(
+                        "grid place-items-center rounded-full border bg-background",
+                        active
+                          ? "size-8 border-info bg-info text-background ring-4 ring-info/20"
+                          : done
+                            ? "size-6 border-success/60 text-success"
+                            : "size-6 text-muted-foreground",
+                      )}
+                    >
+                      <NodeIcon className={active ? "size-4" : "size-3.5"} />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <details className="group border-t text-xs">
             <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-accent/40 [&::-webkit-details-marker]:hidden">
               <span className="flex items-center gap-2 text-muted-foreground">
                 <PullRequestGlyph.merged className="size-4" />
-                {gt`${{ branches: batch.length }} branches · 1 deployment · ${{ prs: batch.length }} PRs`}
+                {gt`${{ branches: SAMPLE_BATCH.length }} branches · 1 deployment · ${{ prs: SAMPLE_BATCH.length }} PRs`}
               </span>
               <span className="flex items-center gap-2 font-medium">
                 <T>View batch</T>
@@ -226,15 +341,15 @@ export default function AsanaBatchPreview({
               </span>
             </summary>
             <div className="space-y-2 border-t px-4 py-3">
-              {batch.map((item) => (
-                <div key={item.key} className="flex flex-wrap items-center gap-2">
+              {SAMPLE_BATCH.map(([key, , , pr]) => (
+                <div key={key} className="flex flex-wrap items-center gap-2">
                   <GitBranchIcon className="size-3.5" />
-                  <code className="break-all">{branch(item)}</code>
+                  <code className="break-all">{branch(key)}</code>
                   <ArrowRightIcon className="size-3.5" />
                   <code>staging</code>
                   <span className="ml-auto flex items-center gap-1.5 text-muted-foreground">
                     <PullRequestGlyph.pullRequest className="size-3.5" />
-                    {complete ? "#" + item.pr : "PR"}
+                    {complete ? `#${pr}` : "PR"}
                     <ArrowRightIcon className="size-3.5" />
                     <code>master</code>
                   </span>
@@ -256,34 +371,17 @@ export default function AsanaBatchPreview({
           <Badge variant="warning">2</Badge>
         </h3>
         <div className="divide-y border-y">
-          {[
-            {
-              key: "FO-122",
-              project: "Forma",
-              name: "Remember the selected size",
-              risk: gt`Medium`,
-              reason: gt`Scope needs clarification`,
-              note: "Should the size persist across visits or just on this page?",
-            },
-            {
-              key: "MI-322",
-              project: "Mira Store",
-              name: "Change VAT rounding",
-              risk: gt`High`,
-              reason: gt`Manual only`,
-              note: "A change in tax calculation needs a manual review before implementation.",
-            },
-          ].map((item, i) => (
-            <details key={item.key} className="group">
+          {reviewItems.map(([key, project, name, risk, reason, note], i) => (
+            <details key={key} className="group">
               <summary className="flex cursor-pointer list-none items-center gap-3 py-3 pr-1 hover:bg-accent/40 [&::-webkit-details-marker]:hidden">
-                <TaskLabel item={item} />
-                <Badge variant={i === 0 ? "warning" : "error"}>{item.risk}</Badge>
+                <PreviewTask project={project} name={name} taskKey={key} />
+                <Badge variant={i === 0 ? "warning" : "error"}>{risk}</Badge>
                 <span className="hidden min-w-32 text-right text-xs text-muted-foreground @min-[36rem]/preview:block">
-                  {item.reason}
+                  {reason}
                 </span>
                 <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground group-open:rotate-90" />
               </summary>
-              <p className="pb-3 pl-9 text-xs text-muted-foreground">{item.note}</p>
+              <p className="pb-3 pl-9 text-xs text-muted-foreground">{note}</p>
             </details>
           ))}
         </div>
@@ -295,7 +393,7 @@ export default function AsanaBatchPreview({
         </h3>
         <div className="divide-y border-y">
           {completed.map((item) => (
-            <CompletedExample key={item.key} item={item} branch={branch(item)} />
+            <CompletedExample key={item[0]} item={item} branch={branch(item[0])} />
           ))}
         </div>
       </section>
@@ -303,154 +401,19 @@ export default function AsanaBatchPreview({
   );
 }
 
-function ProjectMark({ project }: { project: string }) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "grid size-5 shrink-0 place-items-center rounded text-xs font-bold",
-        project === "Forma"
-          ? "bg-warning/20 text-warning-foreground"
-          : "bg-success/20 text-success",
-      )}
-    >
-      {project[0]}
-    </span>
-  );
-}
-
-function TaskLabel({ item }: { item: Pick<Example, "name" | "key" | "project"> }) {
-  return (
-    <>
-      <ProjectMark project={item.project} />
-      <span className="min-w-0 flex-1 space-y-0.5 text-left">
-        <span className="block text-sm font-medium">{item.name}</span>
-        <span className="block text-xs text-muted-foreground">
-          <code>{item.key}</code> · {item.project}
-        </span>
-      </span>
-    </>
-  );
-}
-
-function BatchGraph({
-  index,
-  onChange,
+function CompletedExample({
+  item: [key, project, name, pr, draft],
+  branch,
 }: {
-  index: number;
-  onChange: (stage: AsanaPreviewStage) => void;
+  item: Example;
+  branch: string;
 }) {
   const gt = useGT();
-  const steps = [
-    { label: gt`Code`, icon: CodeXmlIcon },
-    { label: gt`Local`, icon: MonitorCheckIcon },
-    { label: gt`Deploy`, icon: CloudUploadIcon },
-    { label: gt`Staging`, icon: ScanEyeIcon },
-    { label: gt`Draft`, icon: FileTextIcon },
-    { label: gt`PR`, icon: PullRequestGlyph.pullRequest },
-  ];
-  const patternId = useId();
-  const height = batch.length * 64;
-  const center = height / 2;
-  const rows = batch.map((_, i) => i * 64 + 32);
-  const paths = [
-    rows.map((y) => `M50 ${y}H150`),
-    rows.map((y) => `M150 ${y}H162C204 ${y} 196 ${center} 238 ${center}H250`),
-    rows.map((y) => `M250 ${center}H262C304 ${center} 296 ${y} 338 ${y}H350`),
-    rows.map((y) => `M350 ${y}H450`),
-    rows.map((y) => `M450 ${y}H550`),
-  ].map((segments) => segments.join(" "));
-  return (
-    <div className="relative min-w-0">
-      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-6 bottom-0">
-        <svg
-          viewBox={`0 0 600 ${height}`}
-          preserveAspectRatio="none"
-          fill="none"
-          className="size-full"
-        >
-          <defs>
-            <pattern id={patternId} width="14" height="12" patternUnits="userSpaceOnUse">
-              <circle cx="7" cy="6" r="1" fill="var(--border)" />
-            </pattern>
-          </defs>
-          <rect width="600" height={height} fill={`url(#${patternId})`} />
-          {paths.map((path, i) => (
-            <path
-              key={path}
-              d={path}
-              vectorEffect="non-scaling-stroke"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeDasharray={index <= i ? "3 5" : undefined}
-              className={
-                index <= i
-                  ? "text-muted-foreground/50"
-                  : index === i + 1
-                    ? "text-info"
-                    : "text-success"
-              }
-            />
-          ))}
-        </svg>
-      </div>
-      <div className="relative grid h-full grid-cols-6">
-        {steps.map(({ label, icon: Icon }, i) => {
-          const done = i < index;
-          const active = i === index;
-          const NodeIcon = done ? CheckIcon : Icon;
-          return (
-            <button
-              key={label}
-              type="button"
-              onClick={() => onChange(asanaPreviewStages[i]!)}
-              aria-current={active ? "step" : undefined}
-              className="group flex min-w-0 cursor-pointer flex-col rounded-md hover:bg-accent/30 focus-visible:outline-ring"
-            >
-              <span
-                className={cn(
-                  "flex h-6 items-center justify-center wrap-anywhere text-center text-2xs leading-3 @min-[36rem]/preview:text-xs",
-                  active ? "font-semibold text-info-foreground" : "text-muted-foreground",
-                )}
-              >
-                {label}
-              </span>
-              <span className="flex flex-1 flex-col items-center justify-around">
-                {(asanaPreviewStages[i] === "deploy" ? [center] : rows).map((row) => (
-                  <span key={row} className="grid min-h-16 place-items-center">
-                    <span
-                      className={cn(
-                        "grid place-items-center rounded-full border bg-background ring-background",
-                        active
-                          ? "size-8 border-info bg-info text-background ring-4 ring-info/20"
-                          : done
-                            ? "size-5 border-success/60 text-success ring-2"
-                            : "size-5 text-muted-foreground ring-2",
-                      )}
-                    >
-                      <NodeIcon className={active ? "size-4" : "size-3"} />
-                    </span>
-                  </span>
-                ))}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function CompletedExample({ item, branch }: { item: Example; branch: string }) {
-  const gt = useGT();
-  const { copyToClipboard, isCopied } = useCopyToClipboard();
   const [large, setLarge] = useState<"desktop" | "mobile" | null>(null);
+  const [brand, nav, title, meta, footer, warm] =
+    MOCK_CARD[key as keyof typeof MOCK_CARD] ?? MOCK_CARD.default;
   return (
-    <Dialog
-      onOpenChange={(open) => {
-        if (!open) setLarge(null);
-      }}
-    >
+    <Dialog onOpenChange={(open) => !open && setLarge(null)}>
       <DialogTrigger
         render={
           <button
@@ -459,7 +422,7 @@ function CompletedExample({ item, branch }: { item: Example; branch: string }) {
           />
         }
       >
-        <TaskLabel item={item} />
+        <PreviewTask project={project} name={name} taskKey={key} />
         <span className="hidden items-center gap-1.5 text-xs text-muted-foreground @min-[32rem]/preview:flex">
           <FileTextIcon className="size-3.5" />
           <T>Draft</T>
@@ -467,59 +430,89 @@ function CompletedExample({ item, branch }: { item: Example; branch: string }) {
           <ImagesIcon className="size-3.5" />2
         </span>
         <span className="flex items-center gap-1.5 text-xs font-medium text-success">
-          <PullRequestGlyph.pullRequest className="size-3.5" />#{item.pr}
+          <PullRequestGlyph.pullRequest className="size-3.5" />#{pr}
         </span>
         <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
       </DialogTrigger>
       <DialogPopup className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{item.name}</DialogTitle>
+          <DialogTitle>{name}</DialogTitle>
           <DialogDescription>
-            <T>Sample batch</T> · {item.project} · {item.key}
+            <T>Sample batch</T> · {project} · {key}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <div className="space-y-5">
-            <div className="space-y-2 border-b pb-4">
-              <div className="flex items-center justify-between gap-2 text-sm font-medium">
+          <div className="space-y-4">
+            <div className="space-y-1.5 border-b pb-3 text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 text-sm font-medium text-foreground">
                 <span className="flex items-center gap-1.5">
                   <PullRequestGlyph.pullRequest className="size-4 text-success" />
-                  {gt`PR #${{ number: item.pr }}`}
+                  {gt`PR #${{ number: pr }}`}
                 </span>
                 <Badge variant="success">
                   <T>Open for review</T>
                 </Badge>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2">
                 <GitBranchIcon className="size-3.5" />
                 <code className="break-all">{branch}</code>
                 <ArrowRightIcon className="size-3.5" />
                 <code>master</code>
               </div>
             </div>
-            <section className="space-y-2.5">
-              <h4 className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-sm font-medium">
                 <T>Playwright checks</T>
                 <span className="flex items-center gap-1 text-xs text-success">
                   <CheckIcon className="size-3.5" />
                   <T>Local and staging</T>
                 </span>
-              </h4>
+              </div>
               <div className={cn("grid gap-3", large === null && "grid-cols-2")}>
                 {(["desktop", "mobile"] as const).map((size) =>
                   large && size !== large ? null : (
                     <button
-                      type="button"
                       key={size}
+                      type="button"
                       aria-expanded={large === size}
                       className={cn(
-                        "overflow-hidden rounded-lg border text-left -outline-offset-2 focus-visible:outline-ring",
+                        "overflow-hidden rounded-lg border text-left focus-visible:outline-ring",
                         large ? "cursor-zoom-out" : "cursor-zoom-in",
                       )}
                       onClick={() => setLarge(large === size ? null : size)}
                     >
-                      <SampleScreen task={item.key} mobile={size === "mobile"} />
-                      <span className="flex items-center justify-between gap-1 px-2.5 py-2 text-xs">
+                      <div
+                        aria-hidden="true"
+                        className="flex h-32 items-center justify-center bg-muted p-2 text-foreground"
+                      >
+                        <div
+                          className={cn(
+                            "flex h-full flex-col justify-between rounded-md border bg-card p-2 shadow-xs",
+                            size === "mobile" ? "w-28" : "w-full",
+                          )}
+                        >
+                          <div className="flex items-center justify-between border-b pb-1 text-4xs font-bold">
+                            <span className="font-serif text-2xs">{brand}</span>
+                            <span className="text-5xs text-muted-foreground">{nav}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <div
+                              className={cn(
+                                "size-7 shrink-0 rounded-sm",
+                                warm ? "bg-warning/70" : "bg-info/60",
+                              )}
+                            />
+                            <div className="min-w-0 text-4xs">
+                              <div className="truncate font-semibold">{title}</div>
+                              <div className="truncate text-5xs text-muted-foreground">{meta}</div>
+                            </div>
+                          </div>
+                          <div className="truncate rounded bg-foreground px-1 py-0.5 text-center text-5xs font-medium text-background">
+                            {footer}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="flex items-center justify-between px-2.5 py-1.5 text-xs">
                         {size === "desktop" ? gt`Desktop` : gt`Mobile`}
                         {large ? (
                           <Minimize2Icon className="size-3.5" />
@@ -531,9 +524,9 @@ function CompletedExample({ item, branch }: { item: Example; branch: string }) {
                   ),
                 )}
               </div>
-            </section>
-            <section className="space-y-2.5">
-              <h4 className="flex items-center gap-2 text-sm font-medium">
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-sm font-medium">
                 <AsanaIcon className="size-4" />
                 <T>Asana draft</T>
                 <span className="ml-auto">
@@ -541,191 +534,21 @@ function CompletedExample({ item, branch }: { item: Example; branch: string }) {
                     <T>Unposted</T>
                   </Badge>
                 </span>
-              </h4>
+              </div>
               <div className="rounded-lg border">
-                <p className="p-3 text-sm leading-relaxed">{item.draft}</p>
-                <div className="flex items-center justify-between gap-2 border-t px-3 py-2">
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <p className="p-3 text-sm leading-relaxed">{draft}</p>
+                <div className="flex items-center justify-between border-t px-3 py-2 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1.5">
                     <ImagesIcon className="size-3.5" />
                     <T>2 screenshots</T>
                   </span>
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={() => copyToClipboard(item.draft, undefined)}
-                  >
-                    {isCopied ? (
-                      <>
-                        <CheckIcon />
-                        <T>Copied</T>
-                      </>
-                    ) : (
-                      <>
-                        <CopyIcon />
-                        <T>Copy text</T>
-                      </>
-                    )}
-                  </Button>
+                  <CopyTextButton text={draft} />
                 </div>
               </div>
-            </section>
+            </div>
           </div>
         </DialogPanel>
       </DialogPopup>
     </Dialog>
-  );
-}
-
-const shops = {
-  forma: {
-    brand: "forma.",
-    nav: "CART (1)",
-    item: "Sola table lamp",
-    variant: "Clay / Ø 24 cm",
-    availability: "Delivery in 2–3 days",
-    action: "Continue to checkout",
-  },
-  mira: {
-    brand: "mira.",
-    nav: "SHOP  /  BAG",
-    item: "Terra tee",
-    variant: "Rust / M",
-    availability: "In stock",
-    action: "Add to bag",
-    collection: "Essentials",
-    filter: "Filters +",
-    products: ["Terra tee", "Forest tee"],
-  },
-};
-
-function SampleScreen({ task, mobile }: { task: string; mobile: boolean }) {
-  const lamp = task === "FO-119";
-  const shop = lamp ? shops.forma : shops.mira;
-  const grid = task === "MI-315" || task === "MI-318";
-  const width = mobile ? 180 : 324;
-  const left = mobile ? 90 : 139;
-  const itemWidth = mobile ? 62 : 112;
-  return (
-    <svg
-      viewBox="0 0 360 224"
-      aria-hidden="true"
-      className="block w-full"
-      fill="var(--color-stone-800)"
-      fontFamily="Arial,sans-serif"
-    >
-      <rect width="360" height="224" fill="var(--color-stone-200)" />
-      <g transform={mobile ? "translate(90,12)" : "translate(18,12)"}>
-        <rect width={width} height="200" rx="7" fill="var(--color-stone-50)" />
-        <text x="12" y="23" fontFamily="Georgia,serif" fontSize="17" fontWeight="bold">
-          {shop.brand}
-        </text>
-        <text x={width - 12} y="22" textAnchor="end" fontSize="8" fontWeight="bold">
-          {shop.nav}
-        </text>
-        <path d={`M0 33H${width}`} stroke="var(--color-stone-200)" />
-        {grid ? (
-          <>
-            <text x="12" y="53" fontSize="11" fontWeight="bold">
-              {shops.mira.collection}
-            </text>
-            <rect
-              x={width - 63}
-              y="40"
-              width="51"
-              height="19"
-              rx="4"
-              fill="none"
-              stroke="var(--color-stone-300)"
-            />
-            <text x={width - 56} y="53" fontSize="9">
-              {shops.mira.filter}
-            </text>
-            {[0, 1].map((i) => (
-              <g key={i} transform={`translate(${12 + i * (width / 2 - 6)},67)`}>
-                <rect width={width / 2 - 18} height="91" rx="4" fill="var(--color-stone-100)" />
-                <g transform={`translate(${width / 4 - 41},18) scale(.74)`}>
-                  <Shirt dark={i === 1} />
-                </g>
-                <rect x="4" y="4" width="30" height="12" rx="2" fill="var(--color-orange-800)" />
-                <text x="10" y="13" fill="var(--color-white)" fontSize="7" fontWeight="bold">
-                  SALE
-                </text>
-                <text y="105" fontSize="9" fontWeight="bold">
-                  {shops.mira.products[i]}
-                </text>
-                <text y="118" fontSize="8">
-                  € 29.00
-                </text>
-              </g>
-            ))}
-          </>
-        ) : (
-          <>
-            <g transform="translate(12,46)">
-              <rect
-                width={itemWidth}
-                height={mobile ? 65 : 94}
-                rx="4"
-                fill="var(--color-stone-100)"
-              />
-              <g transform={mobile ? "translate(1,5) scale(.6)" : "translate(7,1)"}>
-                {lamp ? (
-                  <>
-                    <ellipse cx="49" cy="80" rx="32" ry="5" fill="var(--color-stone-300)" />
-                    <path d="M47 29h5v24h-5z" fill="var(--color-orange-900)" />
-                    <path d="M34 79 24 52H74L63 79Z" fill="var(--color-orange-800)" />
-                    <path d="M12 46a37 37 0 0 1 74 0Z" fill="var(--color-orange-600)" />
-                    <path d="M14 46H84" stroke="var(--color-orange-300)" strokeWidth="3" />
-                  </>
-                ) : (
-                  <Shirt dark={false} />
-                )}
-              </g>
-            </g>
-            <text x={left} y="65" fontSize={mobile ? 10 : 14} fontWeight="bold">
-              {shop.item}
-            </text>
-            <text x={left} y="84" fontSize="10" fill="var(--color-stone-500)">
-              {shop.variant}
-            </text>
-            <g
-              transform={mobile ? "translate(13,131)" : "translate(139,113)"}
-              fill="var(--color-emerald-700)"
-            >
-              <circle cx="3" cy="-4" r="3" />
-              <text x="12" fontSize="11">
-                {shop.availability}
-              </text>
-            </g>
-            <rect
-              x="12"
-              y="153"
-              width={width - 24}
-              height="34"
-              rx="4"
-              fill="var(--color-stone-800)"
-            />
-            <text x={width / 2} y="174" textAnchor="middle" fill="var(--color-white)" fontSize="10">
-              {shop.action}
-            </text>
-          </>
-        )}
-      </g>
-    </svg>
-  );
-}
-
-function Shirt({ dark }: { dark: boolean }) {
-  return (
-    <g fill={dark ? "var(--color-teal-800)" : "var(--color-orange-700)"}>
-      <path d="M35 10Q50 22 65 10L82 17 96 39 78 49 72 38 73 84Q50 88 27 84L28 38 22 49 4 39 18 17Z" />
-      <path
-        d="M35 10Q50 31 65 10M28 34 31 71M72 34 69 71M28 80Q50 83 72 80"
-        fill="none"
-        stroke="var(--color-stone-900)"
-        strokeOpacity=".22"
-        strokeWidth="2"
-      />
-    </g>
   );
 }

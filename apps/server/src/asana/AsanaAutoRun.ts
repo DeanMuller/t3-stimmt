@@ -23,10 +23,16 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { nextScheduledRunAt } from "../scheduledTasks/Schedule.ts";
-import { forkParked, withoutParentSpan } from "../serverActivation.ts";
+import { forkParked } from "../serverActivation.ts";
 import { ASANA_ASSESSMENT_MODEL, AsanaChecks } from "./AsanaChecks.ts";
 import * as AsanaService from "./AsanaService.ts";
-import { asanaFailure, makeJsonStore, matchesViewer, viewerStream } from "./asanaShared.ts";
+import {
+  asanaFailure,
+  forkTask,
+  makeJsonStore,
+  matchesViewer,
+  viewerStream,
+} from "./asanaShared.ts";
 import {
   applyAsanaDecision,
   asanaCandidates,
@@ -176,12 +182,12 @@ const make = Effect.gen(function* () {
     const activeProjects = activeRows.filter((item) => !item.archivedAt && !item.deletedAt);
     const active = new Set(activeProjects.map((item) => item.projectId));
     const assigned = result.tasks.filter((task) => !task.completed);
-    const mappings = new Map(config.projects.map((p) => [p.gid, p.projectId]));
+    const configByGid = new Map(config.projects.map((p) => [p.gid, p]));
     const excluded = new Set(config.excludedStatuses);
     let excludedByStatus = 0;
     const included = assigned.filter((task) => {
       if (!task.status || !excluded.has(task.status)) return true;
-      if (task.projects.some(({ gid }) => mappings.has(gid))) excludedByStatus++;
+      if (task.projects.some(({ gid }) => configByGid.has(gid))) excludedByStatus++;
       return false;
     });
     const candidates = asanaCandidates(included, config, active).filter(
@@ -189,7 +195,7 @@ const make = Effect.gen(function* () {
     );
     const keysByProject = new Map<string, string[]>();
     for (const { row, held } of candidates) {
-      const projectId = !held && row.key ? mappings.get(row.projectGid) : undefined;
+      const projectId = !held && row.key ? configByGid.get(row.projectGid)?.projectId : undefined;
       if (!projectId) continue;
       const list = keysByProject.get(projectId) ?? [];
       list.push(row.key!);
@@ -206,7 +212,7 @@ const make = Effect.gen(function* () {
       }),
       { concurrency: 4 },
     ).pipe(Effect.map((entries) => new Map(entries)));
-    return { assigned, excludedByStatus, candidates, mappings, loadWork };
+    return { assigned, excludedByStatus, candidates, configByGid, loadWork };
   });
 
   const prepare = Effect.fn("AsanaAutoRun.prepare")(function* (input: AsanaLocalStart) {
@@ -228,11 +234,10 @@ const make = Effect.gen(function* () {
       ids.size !== input.tasks.length
     )
       return yield* stale;
-    const { candidates, mappings, loadWork } = yield* fetchCandidates(config, ids);
+    const { candidates, configByGid, loadWork } = yield* fetchCandidates(config, ids);
     const work = yield* loadWork;
     const taskByGid = new Map(current.tasks.map((t) => [t.gid, t]));
     const candByGid = new Map(candidates.map((c) => [c.row.gid, c]));
-    const configByGid = new Map(config.projects.map((p) => [p.gid, p]));
     const prepared = yield* Effect.forEach(
       input.tasks,
       Effect.fnUntraced(function* (req) {
@@ -246,7 +251,7 @@ const make = Effect.gen(function* () {
           candidate.held ||
           !isAsanaLocalRunnable(row) ||
           !Equal.equals(taskSnapshot(row), taskSnapshot(candidate.row)) ||
-          mappings.get(row.projectGid) !== req.projectId ||
+          mapping?.projectId !== req.projectId ||
           row.modifiedAt !== req.modifiedAt ||
           row.branch !== req.branch ||
           row.complexity !== req.complexity ||
@@ -255,7 +260,7 @@ const make = Effect.gen(function* () {
           (asanaNeedsBrief(row) && !req.brief.trim()) ||
           !work.has(req.projectId) ||
           work.get(req.projectId)?.has(row.key) ||
-          (mapping?.staging && (req.baseRef !== "master" || isDeploymentBranch(req.branch)))
+          (mapping.staging && (req.baseRef !== "master" || isDeploymentBranch(req.branch)))
         )
           return yield* stale;
         const detail = yield* asana.taskDetail({ taskGid: row.gid, forceRefresh: true });
@@ -274,7 +279,7 @@ const make = Effect.gen(function* () {
           key: row.key,
           name: row.name,
           notes: detail.task.notes,
-          stagingBranch: mapping?.stagingBranch ?? "staging",
+          stagingBranch: mapping.stagingBranch ?? "staging",
         };
       }),
       { concurrency: 3 },
@@ -287,7 +292,7 @@ const make = Effect.gen(function* () {
     config: AsanaAutoRunConfig,
     previous: ReadonlyArray<AsanaAutoRunTask>,
   ) {
-    const { assigned, excludedByStatus, candidates, mappings, loadWork } =
+    const { assigned, excludedByStatus, candidates, configByGid, loadWork } =
       yield* fetchCandidates(config);
     const cache = new Map(previous.map((task) => [task.gid, task]));
     const assessmentModel = config.useModel === true ? ASANA_ASSESSMENT_MODEL : null;
@@ -327,7 +332,7 @@ const make = Effect.gen(function* () {
             )
               assessed = withModelAssessment(
                 assessed,
-                yield* checks.estimate(mappings.get(row.projectGid)!, detail),
+                yield* checks.estimate(configByGid.get(row.projectGid)!.projectId, detail),
               );
             return {
               task: { ...assessed, assessmentModel },
@@ -346,7 +351,7 @@ const make = Effect.gen(function* () {
         : applyAsanaDecision(
             entry.task,
             entry.task.key
-              ? work.get(mappings.get(entry.task.projectGid)!)?.get(entry.task.key)
+              ? work.get(configByGid.get(entry.task.projectGid)!.projectId)?.get(entry.task.key)
               : undefined,
             entry.override,
           ),
@@ -435,10 +440,7 @@ const make = Effect.gen(function* () {
       const startedAt = yield* Clock.currentTimeMillis;
       const running = { ...current, startedAt };
       yield* SubscriptionRef.set(state, running);
-      yield* finish(config, running, startedAt, due).pipe(
-        withoutParentSpan,
-        Effect.forkIn(scope, { uninterruptible: false }),
-      );
+      yield* forkTask(scope, finish(config, running, startedAt, due));
     },
     Effect.uninterruptible,
     lock.withPermits(1),
@@ -452,8 +454,12 @@ const make = Effect.gen(function* () {
           .withPermits(1)(
             Effect.gen(function* () {
               const current = yield* SubscriptionRef.get(state);
-              if (!current.config?.enabled || current.startedAt !== null) return;
-              if (matchesViewer(current.config, yield* asana.status)) return;
+              if (
+                !current.config?.enabled ||
+                current.startedAt !== null ||
+                matchesViewer(current.config, yield* asana.status)
+              )
+                return;
               yield* persist({
                 ...current,
                 config: { ...current.config, enabled: false },
