@@ -249,6 +249,16 @@ import {
   ThreadIssueKey,
 } from "./issue.ts";
 import {
+  AsanaWorkspaceSelection,
+  AsanaProjectRef,
+  AsanaLocalRun,
+  AsanaLocalStart,
+  AsanaLocalAction,
+  AsanaBatch,
+  AsanaBatchAction,
+  AsanaAutoRunConfig,
+  AsanaAutoRunOverride,
+  AsanaAutoRunState,
   AsanaConnectInput,
   AsanaConnectionStatus,
   AsanaMyTasksInput,
@@ -805,6 +815,17 @@ export const WS_METHODS = {
   asanaStatus: "asana.status",
   asanaConnect: "asana.connect",
   asanaSetConfig: "asana.setConfig",
+  asanaWorkspaceProjects: "asana.workspaceProjects",
+  asanaLocalSubscribe: "asana.localSubscribe",
+  asanaLocalStart: "asana.localStart",
+  asanaLocalAction: "asana.localAction",
+  asanaBatchSubscribe: "asana.batchSubscribe",
+  asanaBatchAction: "asana.batchAction",
+  asanaAutoRunSubscribe: "asana.autoRunSubscribe",
+  asanaAutoRunActivity: "asana.autoRunActivity",
+  asanaAutoRunSave: "asana.autoRunSave",
+  asanaAutoRunOverride: "asana.autoRunOverride",
+  asanaAutoRunScan: "asana.autoRunScan",
   asanaMyTasks: "asana.myTasks",
   asanaTaskDetail: "asana.taskDetail",
   asanaSearchUsers: "asana.searchUsers",
@@ -1742,48 +1763,77 @@ const WsIssueTrackersBindProjectRpc = Rpc.make(WS_METHODS.issueTrackersBindProje
 });
 
 const AsanaRpcError = Schema.Union([AsanaServiceError, EnvironmentAuthorizationError]);
+const EmptyPayload = Schema.Struct({});
+const asanaRpc = <const Tag extends string, P extends Schema.Top, S extends Schema.Top>(
+  tag: Tag,
+  payload: P,
+  success: S,
+) => Rpc.make(tag, { payload, success, error: AsanaRpcError });
+const asanaStreamRpc = <const Tag extends string, S extends Schema.Top>(tag: Tag, success: S) =>
+  Rpc.make(tag, { payload: EmptyPayload, success, error: AsanaRpcError, stream: true });
 
-const WsAsanaStatusRpc = Rpc.make(WS_METHODS.asanaStatus, {
-  payload: Schema.Struct({}),
-  success: AsanaConnectionStatus,
-  error: AsanaRpcError,
-});
-
-const WsAsanaConnectRpc = Rpc.make(WS_METHODS.asanaConnect, {
-  payload: AsanaConnectInput,
-  success: AsanaConnectionStatus,
-  error: AsanaRpcError,
-});
-
-const WsAsanaSetConfigRpc = Rpc.make(WS_METHODS.asanaSetConfig, {
-  payload: AsanaSetConfigInput,
-  success: AsanaConnectionStatus,
-  error: AsanaRpcError,
-});
-
-const WsAsanaMyTasksRpc = Rpc.make(WS_METHODS.asanaMyTasks, {
-  payload: AsanaMyTasksInput,
-  success: AsanaMyTasksResult,
-  error: AsanaRpcError,
-});
-
-const WsAsanaTaskDetailRpc = Rpc.make(WS_METHODS.asanaTaskDetail, {
-  payload: AsanaTaskDetailInput,
-  success: AsanaTaskDetail,
-  error: AsanaRpcError,
-});
-
-const WsAsanaSearchUsersRpc = Rpc.make(WS_METHODS.asanaSearchUsers, {
-  payload: AsanaSearchUsersInput,
-  success: Schema.Array(AsanaUser),
-  error: AsanaRpcError,
-});
-
-const WsAsanaPostCommentRpc = Rpc.make(WS_METHODS.asanaPostComment, {
-  payload: AsanaPostCommentInput,
-  success: AsanaPostCommentResult,
-  error: AsanaRpcError,
-});
+const WsAsanaStatusRpc = asanaRpc(WS_METHODS.asanaStatus, EmptyPayload, AsanaConnectionStatus);
+const WsAsanaConnectRpc = asanaRpc(
+  WS_METHODS.asanaConnect,
+  AsanaConnectInput,
+  AsanaConnectionStatus,
+);
+const WsAsanaSetConfigRpc = asanaRpc(
+  WS_METHODS.asanaSetConfig,
+  AsanaSetConfigInput,
+  AsanaConnectionStatus,
+);
+const WsAsanaWorkspaceProjectsRpc = asanaRpc(
+  WS_METHODS.asanaWorkspaceProjects,
+  AsanaWorkspaceSelection,
+  Schema.Array(AsanaProjectRef),
+);
+const WsAsanaLocalSubscribeRpc = asanaStreamRpc(
+  WS_METHODS.asanaLocalSubscribe,
+  Schema.Array(AsanaLocalRun),
+);
+const WsAsanaLocalStartRpc = asanaRpc(WS_METHODS.asanaLocalStart, AsanaLocalStart, Schema.Void);
+const WsAsanaLocalActionRpc = asanaRpc(WS_METHODS.asanaLocalAction, AsanaLocalAction, Schema.Void);
+const WsAsanaBatchSubscribeRpc = asanaStreamRpc(
+  WS_METHODS.asanaBatchSubscribe,
+  Schema.Array(AsanaBatch),
+);
+const WsAsanaBatchActionRpc = asanaRpc(WS_METHODS.asanaBatchAction, AsanaBatchAction, Schema.Void);
+const WsAsanaAutoRunSubscribeRpc = asanaStreamRpc(
+  WS_METHODS.asanaAutoRunSubscribe,
+  AsanaAutoRunState,
+);
+const WsAsanaAutoRunActivityRpc = asanaStreamRpc(
+  WS_METHODS.asanaAutoRunActivity,
+  Schema.Struct({ scanning: Schema.Boolean, active: Schema.Number }),
+);
+const WsAsanaAutoRunSaveRpc = asanaRpc(
+  WS_METHODS.asanaAutoRunSave,
+  AsanaAutoRunConfig,
+  Schema.Void,
+);
+const WsAsanaAutoRunOverrideRpc = asanaRpc(
+  WS_METHODS.asanaAutoRunOverride,
+  AsanaAutoRunOverride,
+  Schema.Void,
+);
+const WsAsanaAutoRunScanRpc = asanaRpc(WS_METHODS.asanaAutoRunScan, EmptyPayload, Schema.Void);
+const WsAsanaMyTasksRpc = asanaRpc(WS_METHODS.asanaMyTasks, AsanaMyTasksInput, AsanaMyTasksResult);
+const WsAsanaTaskDetailRpc = asanaRpc(
+  WS_METHODS.asanaTaskDetail,
+  AsanaTaskDetailInput,
+  AsanaTaskDetail,
+);
+const WsAsanaSearchUsersRpc = asanaRpc(
+  WS_METHODS.asanaSearchUsers,
+  AsanaSearchUsersInput,
+  Schema.Array(AsanaUser),
+);
+const WsAsanaPostCommentRpc = asanaRpc(
+  WS_METHODS.asanaPostComment,
+  AsanaPostCommentInput,
+  AsanaPostCommentResult,
+);
 
 const WsSourceControlLookupRepositoryRpc = Rpc.make(WS_METHODS.sourceControlLookupRepository, {
   payload: SourceControlRepositoryLookupInput,
@@ -2862,6 +2912,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsAsanaStatusRpc,
   WsAsanaConnectRpc,
   WsAsanaSetConfigRpc,
+  WsAsanaWorkspaceProjectsRpc,
+  WsAsanaLocalSubscribeRpc,
+  WsAsanaLocalStartRpc,
+  WsAsanaLocalActionRpc,
+  WsAsanaBatchSubscribeRpc,
+  WsAsanaBatchActionRpc,
+  WsAsanaAutoRunSubscribeRpc,
+  WsAsanaAutoRunActivityRpc,
+  WsAsanaAutoRunSaveRpc,
+  WsAsanaAutoRunScanRpc,
+  WsAsanaAutoRunOverrideRpc,
   WsAsanaMyTasksRpc,
   WsAsanaTaskDetailRpc,
   WsAsanaSearchUsersRpc,

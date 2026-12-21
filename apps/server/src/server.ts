@@ -77,6 +77,9 @@ import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderR
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
+import * as AsanaChecks from "./asana/AsanaChecks.ts";
+import * as AsanaLocalRuns from "./asana/AsanaLocalRuns.ts";
+import * as AsanaAutoRun from "./asana/AsanaAutoRun.ts";
 import * as AsanaService from "./asana/AsanaService.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
@@ -1066,7 +1069,22 @@ const layerMakeRoutes = Layer.mergeAll(
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
-  Layer.provide(Layer.merge(layerIssueService, AsanaService.layer)),
+  Layer.provide(
+    Layer.merge(
+      layerIssueService,
+      AsanaLocalRuns.layer.pipe(
+        Layer.provide(ProjectStore.layer),
+        Layer.provide(SecretResolver.layer),
+        Layer.provideMerge(
+          AsanaAutoRun.layer.pipe(
+            Layer.provide(AsanaChecks.layer.pipe(Layer.provide(layerPullRequestService))),
+            Layer.provide(ProjectStore.layer),
+            Layer.provideMerge(AsanaService.layer),
+          ),
+        ),
+      ),
+    ),
+  ),
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(
     ServerBrowser.layer.pipe(

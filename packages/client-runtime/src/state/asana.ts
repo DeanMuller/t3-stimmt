@@ -10,12 +10,17 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 
-import { request } from "../rpc/client.ts";
+import {
+  request,
+  type EnvironmentUnaryRpcTag,
+  type EnvironmentSubscriptionRpcTag,
+} from "../rpc/client.ts";
 import { persistQuery } from "./queryPersistence.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -95,6 +100,18 @@ export function createAsanaEnvironmentAtoms<R, E>(
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: EnvironmentId }) => environmentId,
   };
+  const cmd = <TTag extends EnvironmentUnaryRpcTag>(name: string, tag: TTag) =>
+    createEnvironmentRpcCommand(runtime, {
+      label: `environment-data:asana:${name}`,
+      tag,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+    });
+  const sub = <TTag extends EnvironmentSubscriptionRpcTag>(name: string, tag: TTag) =>
+    createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: `environment-data:asana:${name}`,
+      tag,
+    });
 
   return {
     status,
@@ -128,6 +145,22 @@ export function createAsanaEnvironmentAtoms<R, E>(
       staleTimeMs: 30_000,
       idleTtlMs: 60_000,
     }),
+    workspaceProjects: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:asana:workspace-projects",
+      tag: WS_METHODS.asanaWorkspaceProjects,
+      staleTimeMs: STATUS_STALE_TIME_MS,
+      idleTtlMs: STATUS_IDLE_TTL_MS,
+    }),
+    localRuns: sub("local-runs", WS_METHODS.asanaLocalSubscribe),
+    startLocal: cmd("local-start", WS_METHODS.asanaLocalStart),
+    localAction: cmd("local-action", WS_METHODS.asanaLocalAction),
+    batches: sub("batches", WS_METHODS.asanaBatchSubscribe),
+    batchAction: cmd("batch-action", WS_METHODS.asanaBatchAction),
+    autoRun: sub("auto-run", WS_METHODS.asanaAutoRunSubscribe),
+    autoRunActivity: sub("auto-run-activity", WS_METHODS.asanaAutoRunActivity),
+    saveAutoRun: cmd("auto-run-save", WS_METHODS.asanaAutoRunSave),
+    overrideAutoRun: cmd("auto-run-override", WS_METHODS.asanaAutoRunOverride),
+    scanAutoRun: cmd("auto-run-scan", WS_METHODS.asanaAutoRunScan),
     postComment: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:asana:post-comment",
       tag: WS_METHODS.asanaPostComment,

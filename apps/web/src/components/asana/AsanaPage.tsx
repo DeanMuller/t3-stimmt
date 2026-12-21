@@ -11,12 +11,14 @@ import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { AsanaTaskSummary, EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import {
+  ActivityIcon,
   ArrowDownUpIcon,
+  ListChecksIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
   FolderIcon,
@@ -65,8 +67,6 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import {
   Menu,
-  MenuCheckboxItem,
-  MenuGroup,
   MenuGroupLabel,
   MenuPopup,
   MenuRadioGroup,
@@ -82,6 +82,8 @@ import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { AsanaStatusOptions } from "./AsanaStatusOptions";
+import { AsanaAutoRunDashboard } from "./AsanaAutoRunDashboard";
 import { AsanaQuickRunCard } from "./AsanaQuickRunCard";
 import { AsanaTaskDetailPanel } from "./AsanaTaskDetailPanel";
 import { AsanaTaskRow } from "./AsanaTaskRow";
@@ -376,21 +378,20 @@ function AsanaProjectSidebar({
 }
 
 export function AsanaPage() {
+  const { environmentId } = useSearch({ from: "/_chat/asana" });
+  return <EnvironmentAsanaPage key={environmentId} />;
+}
+
+function EnvironmentAsanaPage() {
   const gt = useGT();
   const navigate = useNavigate();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
 
-  const [selectedEnvironmentOverride, setSelectedEnvironmentOverride] =
-    useState<EnvironmentId | null>(null);
-  const environmentId =
-    (selectedEnvironmentOverride !== null &&
-    environments.some((env) => env.environmentId === selectedEnvironmentOverride)
-      ? selectedEnvironmentOverride
-      : null) ??
-    primaryEnvironmentId ??
-    environments[0]?.environmentId ??
-    null;
+  const { autoRun, environmentId: selectedId } = useSearch({ from: "/_chat/asana" });
+  const environmentId = selectedId
+    ? (environments.find((env) => env.environmentId === selectedId)?.environmentId ?? null)
+    : (primaryEnvironmentId ?? environments[0]?.environmentId ?? null);
 
   const environmentProjects = useAtomValue(asanaEnvironmentProjectsAtom(environmentId));
   const threadIndex = useAtomValue(asanaThreadIndexAtom(environmentId));
@@ -427,8 +428,13 @@ export function AsanaPage() {
   }, []);
 
   const tasksQueryInput = workspaceOverride ? { workspaceGid: workspaceOverride } : {};
+  const statusQuery = useEnvironmentQuery(
+    autoRun && environmentId !== null
+      ? asanaEnvironment.status({ environmentId, input: {} })
+      : null,
+  );
   const tasksQuery = useEnvironmentQuery(
-    environmentId === null
+    autoRun || environmentId === null
       ? null
       : asanaEnvironment.myTasks({
           environmentId,
@@ -457,15 +463,15 @@ export function AsanaPage() {
       refreshLive();
     },
     {
-      enabled: environmentId !== null,
+      enabled: environmentId !== null && !autoRun,
       key: `${environmentId ?? "none"}:${workspaceOverride ?? ""}`,
       intervalMs: LIVE_POLL_INTERVAL_MS,
     },
   );
 
-  const data = tasksQuery.data;
-  const connection = data?.connection ?? null;
-  const rawTasks = data?.tasks ?? EMPTY_TASKS;
+  const pageQuery = autoRun ? statusQuery : tasksQuery;
+  const connection = autoRun ? statusQuery.data : (tasksQuery.data?.connection ?? null);
+  const rawTasks = tasksQuery.data?.tasks ?? EMPTY_TASKS;
   const projectMappings = connection?.projectMappings ?? EMPTY_MAPPINGS;
   const [hiddenStatuses, setHiddenStatuses] = useLocalStorage(
     `t3code:asana:hidden-statuses:${environmentId}:${connection?.user?.gid}:${connection?.selectedWorkspaceGid}`,
@@ -611,7 +617,7 @@ export function AsanaPage() {
   }
 
   const selectedEntry =
-    selectedTaskGid === null ? null : (preparedByGid.get(selectedTaskGid) ?? null);
+    autoRun || selectedTaskGid === null ? null : (preparedByGid.get(selectedTaskGid) ?? null);
   const quickRunEntry =
     quickRunPopover === null ? null : (preparedByGid.get(quickRunPopover.taskGid) ?? null);
 
@@ -785,12 +791,13 @@ export function AsanaPage() {
                   value={environmentId}
                   onValueChange={(value) => {
                     if (value) {
-                      setSelectedEnvironmentOverride(value as EnvironmentId);
-                      setSelectedProjectGid(ALL_PROJECTS_FILTER);
-                      setSelectedTaskGid(null);
-                      setQuickRunPopover(null);
-                      setWorkingOnly(false);
-                      resetScrollTop();
+                      void navigate({
+                        to: "/asana",
+                        search: {
+                          ...(autoRun ? { autoRun: true } : {}),
+                          environmentId: value as EnvironmentId,
+                        },
+                      });
                     }
                   }}
                 >
@@ -810,6 +817,25 @@ export function AsanaPage() {
                 </Select>
               ) : null}
 
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setQuickRunPopover(null);
+                  setSelectedTaskGid(null);
+                  resetScrollTop();
+                  void navigate({
+                    to: "/asana",
+                    search: {
+                      ...(!autoRun ? { autoRun: true } : {}),
+                      ...(environmentId ? { environmentId } : {}),
+                    },
+                  });
+                }}
+              >
+                {autoRun ? <ListChecksIcon /> : <ActivityIcon />}
+                {autoRun ? <T>My tasks</T> : <T>Auto-run</T>}
+              </Button>
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -840,14 +866,14 @@ export function AsanaPage() {
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
-              ) : tasksQuery.isPending && data === null ? (
+              ) : pageQuery.isPending && pageQuery.data === null ? (
                 <div className="flex flex-col gap-3 py-2">
                   <Skeleton className="h-9 w-full" />
                   <Skeleton className="h-14 w-full" />
                   <Skeleton className="h-14 w-full" />
                   <Skeleton className="h-14 w-full" />
                 </div>
-              ) : tasksQuery.error !== null && data === null ? (
+              ) : pageQuery.error !== null && pageQuery.data === null ? (
                 <Empty className="flex-1">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
@@ -856,10 +882,14 @@ export function AsanaPage() {
                     <EmptyTitle>
                       <T>Could not reach Asana</T>
                     </EmptyTitle>
-                    <EmptyDescription>{tasksQuery.error}</EmptyDescription>
+                    <EmptyDescription>{pageQuery.error}</EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
-                    <Button size="sm" variant="outline" onClick={forceRefreshTasks}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={autoRun ? statusQuery.refresh : forceRefreshTasks}
+                    >
                       <T>Retry</T>
                     </Button>
                   </EmptyContent>
@@ -878,8 +908,8 @@ export function AsanaPage() {
                         connection.detail
                       ) : (
                         <T>
-                          Paste an Asana Personal Access Token to load tasks assigned to you live
-                          and quick-run T3 threads with response drafting or staging/master merges.
+                          Paste an Asana Personal Access Token to view your assignments and choose
+                          which tasks to run in T3.
                         </T>
                       )}
                     </EmptyDescription>
@@ -936,6 +966,25 @@ export function AsanaPage() {
                     </div>
                   </EmptyContent>
                 </Empty>
+              ) : autoRun && connection?.user && connection.selectedWorkspaceGid ? (
+                <AsanaAutoRunDashboard
+                  key={JSON.stringify([
+                    environmentId,
+                    connection.user.gid,
+                    connection.selectedWorkspaceGid,
+                  ])}
+                  environmentId={environmentId}
+                  userGid={connection.user.gid}
+                  workspaceGid={connection.selectedWorkspaceGid}
+                  workspace={
+                    connection.workspaces.find((w) => w.gid === connection.selectedWorkspaceGid)
+                      ?.name ?? ""
+                  }
+                  resetScrollTop={resetScrollTop}
+                  projects={environmentProjects}
+                  mappings={projectMappings}
+                  hiddenStatuses={hiddenStatuses}
+                />
               ) : (
                 <>
                   <div className="@container/tools flex flex-wrap items-center gap-2">
@@ -1064,31 +1113,16 @@ export function AsanaPage() {
                         ) : null}
 
                         {statuses.size > 0 ? (
-                          <MenuGroup>
-                            <MenuGroupLabel>
-                              <T>Hide tasks by status</T>
-                            </MenuGroupLabel>
-                            {[...statuses].toSorted(nameCollator.compare).map((status) => (
-                              <MenuCheckboxItem
-                                key={status}
-                                variant="switch"
-                                closeOnClick={false}
-                                checked={hiddenStatuses.includes(status)}
-                                onCheckedChange={(hidden) => {
-                                  setHiddenStatuses(
-                                    hidden
-                                      ? [...hiddenStatuses, status]
-                                      : hiddenStatuses.filter((value) => value !== status),
-                                  );
-                                  if (selectedEntry?.task.status === status)
-                                    setSelectedTaskGid(null);
-                                  resetScrollTop();
-                                }}
-                              >
-                                {status}
-                              </MenuCheckboxItem>
-                            ))}
-                          </MenuGroup>
+                          <AsanaStatusOptions
+                            label={<T>Hide tasks by status</T>}
+                            statuses={statuses}
+                            selected={hiddenStatuses}
+                            onChange={(values, status) => {
+                              setHiddenStatuses(values);
+                              if (selectedEntry?.task.status === status) setSelectedTaskGid(null);
+                              resetScrollTop();
+                            }}
+                          />
                         ) : null}
                         {statuses.size > 0 && asanaProjectOptions.length > 0 ? (
                           <MenuSeparator />
@@ -1286,7 +1320,7 @@ export function AsanaPage() {
         ) : null}
       </div>
 
-      {quickRunPopover !== null && quickRunEntry !== null && environmentId !== null ? (
+      {!autoRun && quickRunPopover !== null && quickRunEntry !== null && environmentId !== null ? (
         <Popover
           open
           onOpenChange={(open) => {

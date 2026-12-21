@@ -12,7 +12,8 @@ import * as Scope from "effect/Scope";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
-import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
+import { assessTask } from "@t3tools/provider-core/server/textGeneration";
+import { CodexSettings, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
@@ -240,6 +241,25 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             expect(result.title).toBe("Live title");
           }),
       ),
+  );
+
+  it.effect("disables shell access when estimating externally supplied tasks", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ complexity: "medium", explanation: "Shared template." }),
+        requireArg: "--config features.shell_tool=false",
+      },
+      (generation) =>
+        Effect.gen(function* () {
+          const result = yield* assessTask(generation, {
+            cwd: process.cwd(),
+            projectId: ProjectId.make("test"),
+            prompt: "Estimate a template change.",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          });
+          expect(result.complexity).toBe("medium");
+        }),
+    ),
   );
 
   it.effect("preserves custom PR instructions while allowing checkout inspection", () =>

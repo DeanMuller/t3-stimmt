@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthPreviewOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -21,6 +22,7 @@ import {
   AuthTerminalOperateScope,
   CommandId,
   mcpClientScopes,
+  clientRpcRequiredScopes,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
@@ -44,6 +46,80 @@ import * as RpcAuthorization from "./RpcAuthorization.ts";
 describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
+  });
+
+  it("guards local Asana worktrees and browser checks separately from stopping a run", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.asanaLocalStart, {})).toEqual([
+      AuthOrchestrationOperateScope,
+      AuthSourceControlWriteScope,
+      AuthFilesystemReadScope,
+      AuthPreviewOperateScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.asanaLocalAction, { action: "verify" })).toContain(
+      AuthPreviewOperateScope,
+    );
+    for (const kind of ["craft", "magento"]) {
+      const site = { kind, path: "", expected: "" };
+      expect(
+        clientRpcRequiredScopes(WS_METHODS.asanaLocalStart, { tasks: [{}, { site }] }),
+      ).toContain(AuthTerminalOperateScope);
+      expect(
+        clientRpcRequiredScopes(WS_METHODS.asanaLocalAction, { action: "verify", site }),
+      ).toContain(AuthTerminalOperateScope);
+    }
+    expect(clientRpcRequiredScopes(WS_METHODS.asanaLocalAction, { action: "stop" })).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
+    expect(requiredScopeForRpcMethod(WS_METHODS.asanaLocalSubscribe)).toBe(AuthFilesystemReadScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.asanaBatchSubscribe)).toBe(AuthFilesystemReadScope);
+    expect(clientRpcRequiredScopes(WS_METHODS.asanaBatchAction, { action: "test" })).toEqual([
+      AuthOrchestrationOperateScope,
+      AuthFilesystemReadScope,
+      AuthSourceControlWriteScope,
+      AuthPreviewOperateScope,
+      AuthTerminalOperateScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.asanaBatchAction, { action: "check" })).toEqual([
+      AuthOrchestrationOperateScope,
+      AuthFilesystemReadScope,
+      AuthSourceControlWriteScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.asanaBatchAction, { action: "stop" })).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
+    for (const action of ["deploy", "retry", "pr"]) {
+      expect(clientRpcRequiredScopes(WS_METHODS.asanaBatchAction, { action })).toEqual([
+        AuthOrchestrationOperateScope,
+        AuthFilesystemReadScope,
+        AuthSourceControlWriteScope,
+        AuthPreviewOperateScope,
+        AuthTerminalOperateScope,
+        AuthSettingsWriteScope,
+        AuthProvidersManageScope,
+      ]);
+    }
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.asanaAutoRunSave, { projects: [{ staging: {} }] }),
+    ).toEqual([
+      AuthSettingsWriteScope,
+      AuthOrchestrationOperateScope,
+      AuthProvidersManageScope,
+      AuthSourceControlWriteScope,
+    ]);
+  });
+
+  it("requires operate scope when a saved Asana schedule can invoke a model", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.asanaAutoRunSave, { useModel: true })).toEqual([
+      AuthSettingsWriteScope,
+      AuthOrchestrationOperateScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.asanaAutoRunSave, { useModel: false })).toEqual([
+      AuthSettingsWriteScope,
+    ]);
+    expect(requiredScopeForRpcMethod(WS_METHODS.asanaAutoRunScan)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.asanaAutoRunOverride)).toBe(AuthSettingsWriteScope);
   });
 
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {

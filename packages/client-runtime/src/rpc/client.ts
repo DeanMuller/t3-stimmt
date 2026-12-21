@@ -71,6 +71,10 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeAuthAccess
   | typeof WS_METHODS.subscribeServerConfig
   | typeof WS_METHODS.subscribeServerLifecycle
+  | typeof WS_METHODS.asanaLocalSubscribe
+  | typeof WS_METHODS.asanaBatchSubscribe
+  | typeof WS_METHODS.asanaAutoRunSubscribe
+  | typeof WS_METHODS.asanaAutoRunActivity
   | typeof WS_METHODS.scheduledTasksSubscribe
   | typeof WS_METHODS.homeWidgetsSubscribe
   | typeof WS_METHODS.workflowsSubscribe

@@ -1,10 +1,16 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -16,7 +22,14 @@ import {
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
-import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { asanaEnvironment, asanaPreviewStageAtom } from "~/state/asana";
+import { useEnvironmentQuery } from "~/state/query";
+import {
+  useEnvironments,
+  useIssuesSupported,
+  usePullRequestsSupported,
+} from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -341,6 +354,52 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   );
 });
 
+function AsanaScanIndicator({
+  environmentId,
+  label,
+}: {
+  environmentId: EnvironmentId;
+  label: string;
+}) {
+  const scan = useEnvironmentQuery(asanaEnvironment.autoRunActivity({ environmentId, input: {} }));
+  const exitPreview = useAtomSet(asanaPreviewStageAtom(environmentId));
+  const gt = useGT();
+  const scanning = scan.isSuccess && scan.data?.scanning;
+  const active = scan.data?.active ?? 0;
+  if (!scanning && !active) return null;
+  return (
+    <Button
+      variant="info-outline"
+      size="sm"
+      onClick={() => exitPreview(null)}
+      render={<Link to="/asana" search={{ autoRun: true, environmentId }} />}
+    >
+      <ActivityIcon />
+      <span className="truncate">
+        {active ? gt`Asana · ${{ count: active }} running` : <T>Scanning Asana</T>}
+      </span>
+      <span className="truncate text-xs">{label}</span>
+    </Button>
+  );
+}
+
+function AsanaScanIndicators() {
+  const { environments } = useEnvironments();
+  return (
+    <>
+      {environments
+        .filter((env) => env.connection.phase === "connected")
+        .map((env) => (
+          <AsanaScanIndicator
+            key={env.environmentId}
+            environmentId={env.environmentId}
+            label={environments.length > 1 ? env.label : ""}
+          />
+        ))}
+    </>
+  );
+}
+
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   isElectron,
 }: {
@@ -350,6 +409,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     <SidebarFooter className="@container">
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
+        <AsanaScanIndicators />
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>

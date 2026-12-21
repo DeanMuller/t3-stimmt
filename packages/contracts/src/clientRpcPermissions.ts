@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
+  AuthFilesystemReadScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -59,6 +60,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
   [WS_METHODS.asanaConnect]: AuthSettingsWriteScope,
+  [WS_METHODS.asanaLocalStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.asanaLocalAction]: AuthOrchestrationOperateScope,
+  [WS_METHODS.asanaBatchAction]: AuthOrchestrationOperateScope,
+  [WS_METHODS.asanaAutoRunSave]: AuthSettingsWriteScope,
+  [WS_METHODS.asanaAutoRunScan]: AuthOrchestrationOperateScope,
+  [WS_METHODS.asanaAutoRunOverride]: AuthSettingsWriteScope,
   [WS_METHODS.asanaSetConfig]: AuthSettingsWriteScope,
   [WS_METHODS.asanaPostComment]: AuthSourceControlWriteScope,
   // Writing a guide runs a model on this environment's providers, which reading one does not.
@@ -127,10 +134,63 @@ const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThread
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
 
+const asObject = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
+const hasListProp = (obj: Record<string, unknown> | null, listKey: string, prop: string) =>
+  Array.isArray(obj?.[listKey]) &&
+  (obj[listKey] as unknown[]).some((item) => {
+    const record = asObject(item);
+    return record !== null && record[prop] !== undefined && Boolean(record[prop]);
+  });
+
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  const payload = asObject(input);
+  if (method === WS_METHODS.asanaBatchAction) {
+    const action = payload?.action;
+    if (action === "stop") return [AuthOrchestrationOperateScope];
+    return [
+      AuthOrchestrationOperateScope,
+      AuthFilesystemReadScope,
+      AuthSourceControlWriteScope,
+      ...(action === "check" ? [] : [AuthPreviewOperateScope, AuthTerminalOperateScope]),
+      ...(action === "deploy" || action === "retry" || action === "pr"
+        ? [AuthSettingsWriteScope, AuthProvidersManageScope]
+        : []),
+    ];
+  }
+  if (method === WS_METHODS.asanaLocalStart) {
+    return [
+      AuthOrchestrationOperateScope,
+      AuthSourceControlWriteScope,
+      AuthFilesystemReadScope,
+      AuthPreviewOperateScope,
+      ...(hasListProp(payload, "tasks", "site") ? [AuthTerminalOperateScope] : []),
+    ];
+  }
+  if (
+    method === WS_METHODS.asanaLocalAction &&
+    payload &&
+    "action" in payload &&
+    payload.action !== "stop"
+  ) {
+    return [
+      AuthOrchestrationOperateScope,
+      AuthFilesystemReadScope,
+      AuthPreviewOperateScope,
+      ...(payload.action === "verify" && payload.site ? [AuthTerminalOperateScope] : []),
+    ];
+  }
+  if (method === WS_METHODS.asanaAutoRunSave && payload) {
+    const deployment = hasListProp(payload, "projects", "staging");
+    return [
+      AuthSettingsWriteScope,
+      ...(deployment || payload.useModel === true ? [AuthOrchestrationOperateScope] : []),
+      ...(deployment ? [AuthProvidersManageScope, AuthSourceControlWriteScope] : []),
+    ];
+  }
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

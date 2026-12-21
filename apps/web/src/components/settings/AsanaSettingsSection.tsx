@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -162,6 +163,15 @@ export function AsanaSettingsSection({ environmentId }: { readonly environmentId
             )}
           </p>
         </div>
+        {usable ? (
+          <Button
+            size="xs"
+            variant="outline"
+            render={<Link to="/asana" search={{ autoRun: true, environmentId }} />}
+          >
+            <T>Auto-run</T>
+          </Button>
+        ) : null}
         {status?.source === "secret" ? (
           <Button
             size="xs"

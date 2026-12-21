@@ -4,10 +4,11 @@ import type {
   ModelSelection,
   ProjectId,
   PullRequestReviewGuide,
-  TextGenerationError,
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
-import type * as Effect from "effect/Effect";
+import { TextGenerationError } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
 import type { ChangeProducer, ThreadTitleForkSource } from "./textGenerationPrompts.ts";
@@ -121,7 +122,35 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export const TaskAssessment = Schema.Struct({
+  complexity: Schema.Literals(["low", "medium", "high", "unclear"]),
+  explanation: Schema.String,
+});
+export type TaskAssessment = typeof TaskAssessment.Type;
+export interface TaskAssessmentInput {
+  readonly cwd: string;
+  readonly prompt: string;
+  readonly projectId: ProjectId;
+  readonly modelSelection: ModelSelection;
+}
+
+export function assessTask(service: ProviderTextGeneration, input: TaskAssessmentInput) {
+  return (
+    service.assessTask?.(input) ??
+    Effect.fail(
+      new TextGenerationError({
+        operation: "assessTask",
+        detail: "The selected provider does not support structured task assessment.",
+      }),
+    )
+  );
+}
+
 export interface ProviderTextGeneration {
+  readonly assessTask?: (
+    input: TaskAssessmentInput,
+  ) => Effect.Effect<TaskAssessment, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

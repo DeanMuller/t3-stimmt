@@ -2090,6 +2090,23 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
+    value: "action:asana-auto-run",
+    searchTerms: ["asana", "auto-run", "auto run", "triage", "dry run", "schedule"],
+    title: gt`Open Asana Auto-run`,
+    icon: <AsanaIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({
+        to: "/asana",
+        search: {
+          autoRun: true,
+          ...(currentProjectEnvironmentId ? { environmentId: currentProjectEnvironmentId } : {}),
+        },
+      });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
     value: "action:use-in-another-app",
     searchTerms: [
       "mcp",

@@ -11,7 +11,10 @@ import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import {
+  assessTask,
+  type ProviderTextGeneration,
+} from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -42,6 +45,7 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
 ) {}
 
 type TextGenerationOp =
+  | "assessTask"
   | "generateCommitMessage"
   | "generatePrContent"
   | "generateBranchName"
@@ -87,7 +91,9 @@ export const make = Effect.gen(function* () {
     const rejectedId = selection.instanceId;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
       return yield* invoke(
-        TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
+        TextGenerationOperations.fromRunner("TextGenerator", textGenerator, {
+          supportsTaskAssessment: true,
+        }),
         selection,
       );
     }
@@ -116,6 +122,11 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      if (operation === "assessTask")
+        return yield* new TextGenerationError({
+          operation,
+          detail: "The selected task assessment model is unavailable.",
+        });
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -174,6 +185,14 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    assessTask: Effect.fn("TextGeneration.assessTask")(function (input) {
+      return generate(
+        "assessTask",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) => assessTask(service, { ...input, modelSelection }),
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

@@ -319,6 +319,8 @@ import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
+import * as AsanaLocalRuns from "./asana/AsanaLocalRuns.ts";
+import * as AsanaAutoRun from "./asana/AsanaAutoRun.ts";
 import * as AsanaService from "./asana/AsanaService.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
@@ -3395,6 +3397,8 @@ const layerWsRpc = (
         const issues = yield* IssueService.IssueService;
         const threadIssues = yield* ThreadIssueService.ThreadIssueService;
         const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
+        const autoRun = yield* AsanaAutoRun.AsanaAutoRun;
+        const localRuns = yield* AsanaLocalRuns.AsanaLocalRuns;
         const asana = yield* AsanaService.AsanaService;
         const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
         const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -3644,6 +3648,21 @@ const layerWsRpc = (
           [WS_METHODS.asanaStatus]: () => asana.status,
           [WS_METHODS.asanaConnect]: (input) => asana.connect(input),
           [WS_METHODS.asanaSetConfig]: (input) => asana.setConfig(input),
+          [WS_METHODS.asanaWorkspaceProjects]: (input) => asana.workspaceProjects(input),
+          [WS_METHODS.asanaLocalSubscribe]: () => localRuns.changes,
+          [WS_METHODS.asanaLocalStart]: (input) => localRuns.start(input),
+          [WS_METHODS.asanaLocalAction]: (input) => localRuns.action(input),
+          [WS_METHODS.asanaBatchSubscribe]: () => localRuns.batches,
+          [WS_METHODS.asanaBatchAction]: (input) => localRuns.batchAction(input),
+          [WS_METHODS.asanaAutoRunSubscribe]: () => autoRun.changes,
+          [WS_METHODS.asanaAutoRunActivity]: () =>
+            Stream.zipLatestWith(autoRun.activity, localRuns.activity, (scanning, active) => ({
+              scanning,
+              active,
+            })),
+          [WS_METHODS.asanaAutoRunSave]: (input) => autoRun.save(input),
+          [WS_METHODS.asanaAutoRunOverride]: (input) => autoRun.override(input),
+          [WS_METHODS.asanaAutoRunScan]: () => autoRun.scan,
           [WS_METHODS.asanaMyTasks]: (input) => asana.myTasks(input),
           [WS_METHODS.asanaTaskDetail]: (input) => asana.taskDetail(input),
           [WS_METHODS.asanaSearchUsers]: (input) => asana.searchUsers(input),
@@ -5200,6 +5219,8 @@ export const layer = Layer.unwrap(
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const asana = yield* AsanaService.AsanaService;
+    const autoRun = yield* AsanaAutoRun.AsanaAutoRun;
+    const localRuns = yield* AsanaLocalRuns.AsanaLocalRuns;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -5244,7 +5265,13 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),
-              Layer.provide(Layer.succeed(AsanaService.AsanaService, asana)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(AsanaService.AsanaService, asana),
+                  Layer.succeed(AsanaLocalRuns.AsanaLocalRuns, localRuns),
+                  Layer.succeed(AsanaAutoRun.AsanaAutoRun, autoRun),
+                ),
+              ),
               Layer.provide(OtlpEndpointCheck.layer),
               Layer.provide(
                 Layer.succeed(

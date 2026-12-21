@@ -21,7 +21,7 @@ import type {
   ProviderSelectionTransitionInput,
   ProviderSelectionTransitionPlan,
 } from "./selectionTransition.ts";
-import type { ProviderTextGeneration } from "./textGeneration.ts";
+import { assessTask, type ProviderTextGeneration } from "./textGeneration.ts";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
 
@@ -210,6 +210,8 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
       );
 
     return {
+      assessTask: (input) =>
+        Effect.flatMap(resolve("assessTask"), (service) => assessTask(service, input)),
       generateTranscriptionPostProcessing: (input) =>
         Effect.flatMap(resolve("generateTranscriptionPostProcessing"), (service) =>
           service.generateTranscriptionPostProcessing(input),

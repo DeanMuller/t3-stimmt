@@ -1,4 +1,12 @@
-import type { AsanaProjectRef, AsanaTaskSummary, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  asanaTaskDisplayKey,
+  type AsanaProjectRef,
+  type AsanaTaskSummary,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
+
+export { asanaTaskDisplayKey };
 
 export type AsanaMergeTarget = "none" | "staging" | "master";
 
@@ -55,19 +63,8 @@ export interface AsanaThreadMatch<T extends AsanaMatchableThread = AsanaMatchabl
   readonly matchKind: "prefix" | "contains";
 }
 
-// Matches Stimmt / Asana task fingerprint prefixes like MI-567, GW-1274, SD-12029, OTTOSIMON-B58.
-const TASK_KEY_PATTERN = /^([A-Z][A-Z0-9]{1,15}-[A-Z0-9]*\d+)\b/i;
 const SIMPLE_HYPHEN_KEY_PATTERN = /^[A-Z0-9]+-[A-Z0-9]+$/;
 const FIRST_ALNUM_RUN_PATTERN = /[A-Z0-9]+/;
-
-export function asanaTaskDisplayKey(
-  task: Pick<AsanaTaskSummary, "customId" | "name">,
-): string | null {
-  const custom = task.customId?.trim();
-  if (custom) return custom.toUpperCase();
-  const match = TASK_KEY_PATTERN.exec(task.name.trim());
-  return match?.[1] ? match[1].toUpperCase() : null;
-}
 
 function escapeRegExp(value: string): string {
   return value.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");

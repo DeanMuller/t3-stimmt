@@ -178,6 +178,11 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.issueTrackersList]: AuthOrchestrationReadScope,
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
+  [WS_METHODS.asanaWorkspaceProjects]: AuthOrchestrationReadScope,
+  [WS_METHODS.asanaLocalSubscribe]: AuthFilesystemReadScope,
+  [WS_METHODS.asanaBatchSubscribe]: AuthFilesystemReadScope,
+  [WS_METHODS.asanaAutoRunSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.asanaAutoRunActivity]: AuthOrchestrationReadScope,
   [WS_METHODS.asanaStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.asanaMyTasks]: AuthOrchestrationReadScope,
   [WS_METHODS.asanaTaskDetail]: AuthOrchestrationReadScope,
@@ -379,6 +384,8 @@ const requiredScopesForRpcCall = (
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));
   }
+  if (method === WS_METHODS.asanaLocalSubscribe || method === WS_METHODS.asanaBatchSubscribe)
+    return [AuthOrchestrationReadScope, AuthFilesystemReadScope];
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];
   return sendsProviderSignOutPrompt(method, payload)

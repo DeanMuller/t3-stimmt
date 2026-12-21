@@ -11,6 +11,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import type * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import {
   AsanaServiceError,
@@ -24,6 +26,8 @@ import {
   type AsanaMyTasksResult,
   type AsanaPostCommentInput,
   type AsanaPostCommentResult,
+  type AsanaProjectRef,
+  type AsanaWorkspaceSelection,
   type AsanaSearchUsersInput,
   type AsanaSetConfigInput,
   type AsanaSubtask,
@@ -42,7 +46,6 @@ const ASANA_API_BASE = "https://app.asana.com/api/1.0";
 const ASANA_SECRET_NAME = "asana-access-token";
 const ASANA_CONFIG_FILENAME = "asana-config.json";
 const REQUEST_TIMEOUT = "30 seconds";
-const MAX_TASK_PAGES = 3;
 const TASKS_PAGE_LIMIT = 100;
 const MAX_STORY_PAGES = 5;
 const STORIES_PAGE_LIMIT = 100;
@@ -221,6 +224,11 @@ const WireTasksPageResponse = Schema.Struct({
       }),
     ),
   ),
+});
+
+const WireProjectsPageResponse = Schema.Struct({
+  data: Schema.Array(WireNamedRef),
+  next_page: WireTasksPageResponse.fields.next_page,
 });
 
 const WireTaskResponse = Schema.Struct({
@@ -462,12 +470,19 @@ export class AsanaService extends Context.Service<
   AsanaService,
   {
     readonly status: Effect.Effect<AsanaConnectionStatus, AsanaServiceError>;
+    readonly connectionChanges: Stream.Stream<number>;
     readonly connect: (
       input: AsanaConnectInput,
     ) => Effect.Effect<AsanaConnectionStatus, AsanaServiceError>;
     readonly setConfig: (
       input: AsanaSetConfigInput,
     ) => Effect.Effect<AsanaConnectionStatus, AsanaServiceError>;
+    readonly verifyWorkspace: (
+      input: AsanaWorkspaceSelection,
+    ) => Effect.Effect<void, AsanaServiceError>;
+    readonly workspaceProjects: (
+      input: AsanaWorkspaceSelection,
+    ) => Effect.Effect<ReadonlyArray<AsanaProjectRef>, AsanaServiceError>;
     readonly myTasks: (
       input: AsanaMyTasksInput,
     ) => Effect.Effect<AsanaMyTasksResult, AsanaServiceError>;
@@ -629,6 +644,8 @@ const make = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const processEnv = yield* HostProcess.Environment;
   const writeLock = yield* Semaphore.make(1);
+  const connectionVersion = yield* SubscriptionRef.make(0);
+  const connectionChanged = SubscriptionRef.update(connectionVersion, (version) => version + 1);
 
   const apiBase = resolveAsanaApiBase(processEnv["ASANA_API_BASE_URL"]);
   const configPath = path.join(serverConfig.stateDir, ASANA_CONFIG_FILENAME);
@@ -926,6 +943,7 @@ const make = Effect.gen(function* () {
                 ),
               );
             invalidateAllCaches();
+            yield* connectionChanged;
             return yield* loadStatus();
           }
 
@@ -956,6 +974,7 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           cachedCredential = { value: { token, source: "secret" }, loadedAtMs: now };
           yield* viewerCache.set(token, viewer);
+          yield* connectionChanged;
           return {
             connected: true,
             source: "secret",
@@ -992,21 +1011,85 @@ const make = Effect.gen(function* () {
           };
           yield* writeConfig(nextConfig);
           myTasksCache.clear();
+          if (current.selectedWorkspaceGid !== nextConfig.selectedWorkspaceGid)
+            yield* connectionChanged;
           return yield* loadStatus();
         }),
       );
     },
   );
 
+  const fetchPages = Effect.fnUntraced(function* <A extends { readonly gid: string }>(
+    operation: string,
+    fetchPage: (offset: string | undefined) => Effect.Effect<
+      {
+        readonly data: ReadonlyArray<A>;
+        readonly next_page?: typeof WireTasksPageResponse.Type.next_page;
+      },
+      AsanaServiceError
+    >,
+  ) {
+    const rows = new Map<string, A>();
+    const seenOffsets = new Set<string>();
+    let offset: string | undefined;
+    while (true) {
+      const response = yield* fetchPage(offset);
+      for (const row of response.data) rows.set(row.gid, row);
+      const next = response.next_page?.offset?.trim();
+      if (!next) return [...rows.values()];
+      if (seenOffsets.has(next)) {
+        return yield* fail(operation, "failed", "Asana returned a repeated page.");
+      }
+      seenOffsets.add(next);
+      offset = next;
+    }
+  });
+
+  const workspaceToken = Effect.fn("AsanaService.workspaceToken")(function* ({
+    userGid,
+    workspaceGid,
+  }: AsanaWorkspaceSelection) {
+    const token = yield* requireToken("workspace");
+    const viewer = yield* getViewer("workspace", token);
+    const config = yield* readConfig();
+    if (
+      viewer.user.gid !== userGid ||
+      resolveSelectedWorkspaceGid(config.selectedWorkspaceGid, viewer.workspaces) !==
+        workspaceGid ||
+      !viewer.workspaces.some((w) => w.gid === workspaceGid)
+    ) {
+      return yield* fail(
+        "workspace",
+        "unconfigured",
+        "The Asana account or workspace changed. Refresh and try again.",
+      );
+    }
+    return token;
+  });
+
+  const workspaceProjects: AsanaService["Service"]["workspaceProjects"] = Effect.fn(
+    "AsanaService.workspaceProjects",
+  )(function* (input) {
+    const { workspaceGid } = input;
+    const token = yield* workspaceToken(input);
+    const rows = yield* fetchPages("workspaceProjects", (offset) =>
+      send("workspaceProjects", WireProjectsPageResponse, {
+        method: "GET",
+        path: `/workspaces/${encodeURIComponent(workspaceGid)}/projects`,
+        query: { archived: "false", opt_fields: "gid,name", limit: 100, offset },
+        token,
+      }),
+    );
+    return rows.map(({ gid, name }) => ({ gid, name: name?.trim() || gid }));
+  });
+
   const fetchTaskPages = Effect.fn("AsanaService.fetchTaskPages")(function* (
     token: string,
     workspaceGid: string,
     completedSince: string,
   ): Effect.fn.Return<Array<AsanaTaskSummary>, AsanaServiceError> {
-    const tasks: Array<AsanaTaskSummary> = [];
-    let offset: string | undefined;
-    for (let page = 0; page < MAX_TASK_PAGES; page += 1) {
-      const response = yield* send("myTasks", WireTasksPageResponse, {
+    const rows = yield* fetchPages("myTasks", (offset) =>
+      send("myTasks", WireTasksPageResponse, {
         method: "GET",
         path: "/tasks",
         query: {
@@ -1015,25 +1098,21 @@ const make = Effect.gen(function* () {
           completed_since: completedSince,
           limit: TASKS_PAGE_LIMIT,
           opt_fields: TASK_OPT_FIELDS,
-          ...(offset === undefined ? {} : { offset }),
+          offset,
         },
         token,
-      });
-      for (const rawTask of response.data) {
-        const mapped = mapWireTask(rawTask);
-        setBoundedMapEntry(
-          knownSubtaskCounts,
-          mapped.gid,
-          mapped.numSubtasks,
-          MAX_SUBTASK_HINT_ENTRIES,
-        );
-        tasks.push(mapped);
-      }
-      const nextOffset = response.next_page?.offset?.trim();
-      if (!nextOffset) break;
-      offset = nextOffset;
-    }
-    return tasks;
+      }),
+    );
+    return rows.map((row) => {
+      const mapped = mapWireTask(row);
+      setBoundedMapEntry(
+        knownSubtaskCounts,
+        mapped.gid,
+        mapped.numSubtasks,
+        MAX_SUBTASK_HINT_ENTRIES,
+      );
+      return mapped;
+    });
   });
 
   const myTasks: AsanaService["Service"]["myTasks"] = Effect.fn("AsanaService.myTasks")(
@@ -1415,8 +1494,11 @@ const make = Effect.gen(function* () {
 
   return AsanaService.of({
     status: loadStatus(),
+    connectionChanges: SubscriptionRef.changes(connectionVersion),
     connect,
     setConfig,
+    verifyWorkspace: Effect.fn("AsanaService.verifyWorkspace")(workspaceToken, Effect.asVoid),
+    workspaceProjects,
     myTasks,
     taskDetail,
     searchUsers,

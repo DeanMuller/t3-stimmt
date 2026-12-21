@@ -6,7 +6,11 @@ import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
-import type { ProviderTextGeneration } from "./textGeneration.ts";
+import {
+  TaskAssessment,
+  type ProviderTextGeneration,
+  type TaskAssessmentInput,
+} from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
@@ -125,6 +129,8 @@ export function fromRunner(
     readonly timesResponse?: boolean;
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
+    /** Only for runners that can process untrusted task text without tools. */
+    readonly supportsTaskAssessment?: boolean;
   },
 ): ProviderTextGeneration {
   const run: Runner = options?.timesResponse
@@ -245,6 +251,20 @@ export function fromRunner(
   });
 
   return {
+    ...(options?.supportsTaskAssessment
+      ? {
+          assessTask: Effect.fn(`${name}.assessTask`)(function* (input: TaskAssessmentInput) {
+            return yield* run({
+              operation: "assessTask",
+              cwd: input.cwd,
+              modelSelection: input.modelSelection,
+              prompt: input.prompt,
+              outputSchema: TaskAssessment,
+              responseTimeout: "60 seconds",
+            });
+          }),
+        }
+      : {}),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

@@ -26,6 +26,23 @@ import { environmentThreadShells, olderSettledThreads } from "./threads";
 
 export const asanaEnvironment = createAsanaEnvironmentAtoms(connectionAtomRuntime);
 
+export const asanaPreviewStages = [
+  "code",
+  "local",
+  "deploy",
+  "staging",
+  "draft",
+  "pr",
+  "complete",
+] as const;
+export type AsanaPreviewStage = (typeof asanaPreviewStages)[number];
+
+export const asanaPreviewStageAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<AsanaPreviewStage | null>(null).pipe(
+    Atom.withLabel(`web-asana-preview:${environmentId}`),
+  ),
+);
+
 export interface AsanaOverviewThread extends AsanaMatchableThread {
   readonly working: { readonly startedAt: string | null } | null;
 }

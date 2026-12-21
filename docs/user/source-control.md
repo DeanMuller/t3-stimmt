@@ -106,6 +106,85 @@ Open **Issues** from the sidebar utility row or **Open issues** in the command p
 - **Link to threads**: Click **Link to this thread** on an issue beside a thread (or let agents call `link_issue`) to track it in **Linked items**.
 - Remote issue writes require the `source-control:write` scope.
 
+## Scan and run Asana tasks
+
+In the web or desktop app, open **Asana tasks → Auto-run**. Connect Asana first and choose the workspace in **My tasks**. Each T3 environment has one scan configuration for its connected account and selected workspace. Switching workspaces pauses the previous schedule. Saving a configuration for a different workspace replaces the previous configuration and results.
+
+The first visit opens configuration. After setup, **Overview** shows tasks needing attention, running work and the most recent batch. Open a row to review a failure or a local change. **Map** shows how up to four tasks move through a batch. **List** shows the result for each task and is the default for larger batches.
+
+1. Choose a T3 project next to each Asana project you want to include. Choose **Show all workspace projects** to include a project before you have an assignment there.
+2. In **Excluded statuses → Filters**, choose the statuses to leave out of manual and scheduled scans. If you already hide statuses in **My tasks**, choose **Use filters from My tasks** to copy them once. Later changes in either view stay separate. Turn a status off to include it in the next scan.
+3. Set the branch prefix and suffix. For example, `feature/` and `-cron` produce the preview `feature/MI-315-cron` for `MI-315`.
+4. Select **Save settings**, then **Scan now**. Open **Triage** or choose **Review tasks**. Expand the excluded count to see which statuses were applied. Expand a task to see its target project and proposed branch. Changing the selected projects or branch pattern clears the previous preview.
+5. Optionally enable **Scheduled scans** in **Configure**. Scans run every 15, 30, or 60 minutes while the T3 server is running. You can close the dashboard. The sidebar shows an active scan, and **Scan history** lists the last 20 attempts. **Pause** stops future scans and leaves manual scans available.
+
+Scans read incomplete tasks assigned to the connected Asana user. The scanner skips work that is blocked, in progress, waiting for information, in review or ready for release. If a task ID in the title disagrees with its custom ID, check both in **Task ID conflicts**. For eligible tasks, the scanner looks for the ID in T3 threads, local and remote-tracking branches, local commit subjects and open pull requests. A match skips the task, even if the matching thread only contains a plan. A task with an incomplete check stays out of the local run selection.
+
+English and Dutch rules estimate complexity from the task, comments, subtasks and dependencies. To get a second estimate, enable **Estimate complexity with Claude Haiku 5.5** in **Configure**, then scan again. The scanner sends the title and excerpts of the description, recent comments and subtask names to Claude Haiku 5.5 for tasks that need scoring. Provider charges may apply. If the estimate fails, the task needs review.
+
+In **Configure → Model and effort by complexity**, choose a model for **Low**, **Medium** or **Unclear** tasks. Choose a reasoning level if the model supports it. **Reset** restores the project default for that level. These choices apply to local runs across the mapped projects. High-complexity tasks require manual work.
+
+Expand a scored task to change its complexity. Select **Use estimate** to undo your change. Corrections persist across scans of unchanged tasks. They cannot bypass existing work, an incomplete check, a dependency or a sensitive operation. Scan history keeps the original counts.
+
+Scans never start implementation work. To start work yourself, choose **Available to run** and select up to three tasks. Tasks with unclear scope need a brief. High-risk tasks, missing or conflicting IDs and incomplete checks stay out of the selection.
+
+1. In **Configure**, expand the settings below each mapped project and choose a **Verification** option. **Local page** is the default.
+2. Enter any required brief under the selected task, then choose **Review selection**. Check the project, model, reasoning level and proposed branch. If a scan changes your selection, choose **Review latest tasks** and check your instructions again. Adjust the base branch or verification for individual tasks as needed. **Run locally** rechecks the selection and starts a supervised thread in a separate worktree for each task. Model usage charges may apply.
+3. Follow **Local runs** or the sidebar indicator. Open a thread to respond to questions and permission requests. **Stop run** interrupts the turn and keeps the worktree and its changes. The host runs Playwright after the thread finishes. Use **Verify again** to change the check without starting another thread.
+4. Review the diff and screenshots. **Check conflicts** tries the verified changes against a local copy of the staging branch without approving the task. **Approve for batch** adds the verified version to a local test group. Use **Undo approval** to return to review.
+
+### Test a batch locally
+
+Set **Staging branch** in **Configure** before starting new tasks. The default is `staging`. T3 uses the locally cached `origin` branch when available and falls back to the local branch. Update your Git references first if you need the latest changes. The report shows the branch and commit tested.
+
+**Batches** groups approved tasks by project, staging branch and site check. Choose up to ten tasks, then select **Test batch locally**. For tasks verified using **Local page**, choose **Verify for batch** and run a Magento or Craft CMS check before approval. A page already running in a task worktree cannot verify combined changes.
+
+T3 applies the verified changes to a temporary worktree. Conflicts stop the batch before site setup. Otherwise T3 builds one site and repeats each task’s checks on it. Open the report to see progress, conflicting files, warnings, failures and screenshots. **Stop batch** cancels the check and keeps the original task worktrees.
+
+In a failed report, choose **Exclude from selection** to leave that task out of the next local test. You can select it again in **Batches**. Excluding a task keeps its changes and approval. After editing a task, verify it again and renew its approval. T3 keeps the latest 20 reports. These checks do not update staging, push branches, deploy, open pull requests or post to Asana.
+
+### Choose a local check
+
+**Local page** checks the URL and text returned by the thread. If the check needs input, start the worktree’s dev server on the T3 host. Enter a loopback URL with a port above 1023, without credentials, query or fragment. Enter text that must appear at both desktop and mobile widths and choose **Verify locally**. The check allows same-origin GET and HEAD requests.
+
+**Magento cart** opens a simple product, checks quantity controls when present, adds two units to a guest cart and verifies the SKU, quantity and subtotal. Enter a product path such as `garden-shears.html`, or leave it blank to select an in-stock product. The check also looks for an unavailable product. It never places an order.
+
+**Craft CMS navigation** opens a public page, follows an internal link to a page with a different heading and navigates back. Choose a listing such as `news/` with a visible link in its main content. Leave the path blank to start at the homepage. No forms are submitted.
+
+Both site checks run at desktop and mobile sizes. Add expected text to check something specific to your task. Use a relative path with the site's usual trailing slash. Avoid pages that require redirects, sign-in or remote assets.
+
+Use a trusted worktree and a development database suitable for testing. The T3 host needs Bash, local Docker and Playwright CLI. Start the mapped DDEV project once to prepare its images and volumes, then stop it before testing. The checks use DDEV MySQL 8.0 or 8.4, PHP 8.1–8.5 and locally cached `alpine:latest` and `nginx:alpine` images.
+
+- Both checks reuse the mapped project's installed Composer dependencies. Check that they suit your base branch. Tasks that change Composer dependencies need a separate check.
+- Magento needs DDEV OpenSearch and builds the default storefront theme.
+- Craft uses the `web` document root. For Vite projects, T3 builds the frontend inside the copy using Linux-compatible `node_modules` from the worktree or the mapped project. Install dependencies in DDEV first. The check runs offline.
+
+T3 runs one site check at a time. It copies the local database and worktree into a temporary environment with external services blocked. Allow enough disk space for the copy. T3 removes the temporary resources after verification and keeps screenshots from passing checks. If setup or testing fails, fix the reported issue and select **Verify locally** again.
+
+A passing check confirms the interactions described above. Review the screenshots for visual issues. The review flags a different Composer lockfile or images that failed to load in the viewport. For sites using remote media, you can put a local copy of public assets in `asana-site-media/<DDEV project name>/` under the host's data directory. Use paths relative to `pub/media/` for Magento product images and to the public asset URL for Craft.
+
+Select **Example batch** to explore a simulated deployment with sample tasks and your branch naming settings. Expand **View batch** to see how the branches reach staging. Open a completed task to inspect its example screenshots, unposted Asana draft and pull request. Choose **Exit example** to return to your real results.
+
+### Deploy an approved batch to staging
+
+Deployment is off by default. Scheduled scans never deploy. Only enable it for a trusted staging site that can safely receive guest cart requests. The T3 host needs Git push access, a Git identity and, for GitHub Actions and pull requests, an authenticated GitHub CLI.
+
+1. Make sure a push to the staging branch triggers your deployment. Have the site serve its deployed full Git commit ID as plain text at a path such as `/revision.txt`. Update this file only when the deployment is ready. Serve it without caching or redirects. The current site revision must already match the staging branch before the first push.
+2. In **Configure**, enable **Allow staging deployments** for the selected project. Enter the GitHub.com repository as `owner/repository`, its staging branch, the HTTPS staging origin and the revision path. Use a distinct staging host and branch, such as `https://staging.example.com` and `staging`. If GitHub Actions deploys your site, enter the workflow filename as well. Leave it empty for a pipeline that reports readiness through the revision file alone.
+3. If HTTP Basic Auth is enabled, protect the revision file and site with the same login. T3 tries the staging default when challenged. For a different login, choose a [configured 1Password provider](./secrets.md) and enter the login item as `op://vault/item`. The item needs username and password fields. Never paste credentials into the URL.
+4. Save the settings and test a local batch. Open the passing report and choose **Review staging**, or open it from **Staging**. Choose **Review deployment** and check the destination, tested base and tasks. Confirm with **Push once to staging**. T3 checks the approvals and remote branch again, then pushes the tested files in a single commit. If the branch or task changed, refresh your Git references, verify the tasks again and test a new batch.
+5. T3 waits up to 15 minutes for the selected workflow and site revision, then repeats the site checks on staging. Compare each task’s desktop and mobile screenshots. The comparison is visual. A passing browser check cannot detect every layout problem.
+
+For projects with staging enabled, task branches start from `master`. Keep the edits uncommitted in their task worktrees until delivery. Use a task prefix such as `feature/` that stays distinct from the deployment branches.
+
+**Stop batch** stops local work. **Stop verification** stops T3’s staging checks. A push or deployment already in progress on the server can still finish. **Retry verification** checks the existing commit without pushing it again. If the remote still points to the original commit, T3 asks you to confirm a new push separately.
+
+### Deliver each task
+
+After every staging check passes, choose **Review delivery** or open the verified batch in **Delivery**. Expand a task to compare local and staging screenshots. Review the English or Dutch draft, edit it and choose **Copy text**. Download the staging screenshots and attach them yourself. T3 never posts the draft to Asana. Your edits stay separate for each task and language while you move between auto-run sections. Copy anything you want to keep before leaving or reloading the dashboard.
+
+For each task, choose **Review pull request**, check the repository and branch, then confirm **Open PR to master**. T3 checks staging again and publishes only that task’s patch on a new branch based on `master`. Keep your local Git history current. If a branch already exists, T3 will only reuse the exact commit it previously prepared for this operation. The original task worktree keeps its local changes. T3 leaves the pull request open for review and never merges it.
+
 ## Troubleshooting
 
 - **Not authenticated**: Run the host's CLI login on the server and click **Rescan** (for Bitbucket/tokens, verify Settings or server env vars).
