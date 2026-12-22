@@ -5,13 +5,11 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CircleCheckIcon,
   CloudUploadIcon,
   CodeXmlIcon,
   FileTextIcon,
   GitBranchIcon,
   ImagesIcon,
-  LayersIcon,
   Maximize2Icon,
   Minimize2Icon,
   MonitorCheckIcon,
@@ -35,6 +33,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "../ui/dialog";
+import { AsanaBatchProgress } from "./AsanaBatchProgress";
 import { CopyTextButton } from "./asanaAutoRunUi";
 
 type Example = readonly [key: string, project: string, name: string, pr: number, draft: string];
@@ -47,18 +46,11 @@ const SAMPLE_BATCH: readonly Example[] = [
     "The mobile filters now have more space between controls. I checked the collection page on desktop and mobile, locally and on staging.",
   ],
   [
-    "MI-318",
+    "MI-316",
     "Mira Store",
     "Align sale badges",
     514,
     "The sale badges now align across the product grid. I checked both layouts locally and on staging. The screenshots show the updated collection page.",
-  ],
-  [
-    "MI-320",
-    "Mira Store",
-    "Show the selected size",
-    515,
-    "The product page now shows the selected size next to the colour. I checked the label on desktop and mobile, locally and on staging.",
   ],
 ];
 const SAMPLE_PREVIOUS: readonly Example[] = [
@@ -94,7 +86,7 @@ const MOCK_CARD = {
     "Terra tee · Forest tee",
     false,
   ],
-  "MI-318": [
+  "MI-316": [
     "mira.",
     "SHOP / BAG",
     "Essentials",
@@ -151,6 +143,9 @@ export default function AsanaBatchPreview({
   const gt = useGT();
   const index = asanaPreviewStages.indexOf(stage);
   const complete = stage === "complete";
+  const [reportOpen, setReportOpen] = useState(false);
+  const localPassed = stage !== "code" && stage !== "local";
+  const deployed = localPassed && stage !== "deploy";
   const completed = complete ? [...SAMPLE_BATCH, ...SAMPLE_PREVIOUS] : SAMPLE_PREVIOUS;
   const branch = (key: string) => prefix + key + suffix;
   const stepLabels = [
@@ -257,114 +252,94 @@ export default function AsanaBatchPreview({
             {decision}
           </p>
         )}
-        <div className="overflow-hidden rounded-xl border">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-3 text-xs">
-            <div className="flex items-center gap-2">
-              <LayersIcon className="size-4" />
-              <strong className="font-medium">{gt`Batch #${{ number: 18 }}`}</strong>
-              <span className="mx-1 h-3 border-l" />
-              <Mark project={SAMPLE_BATCH[0]![1]} />
-              {SAMPLE_BATCH[0]![1]}
-            </div>
-            <div
-              aria-live="polite"
-              className={cn(
-                "flex items-center gap-1.5 font-medium",
-                complete ? "text-success" : "text-info-foreground",
-              )}
-            >
-              {complete && <CircleCheckIcon className="size-4" />}
-              {stepLabels[index]}
-            </div>
-          </div>
-          <div className="grid gap-4 p-4 @min-[36rem]/preview:grid-cols-[minmax(0,0.85fr)_minmax(0,1.6fr)]">
-            <div className="flex flex-col justify-between gap-2.5">
-              {SAMPLE_BATCH.map(([key, , name]) => (
-                <div key={key} className="space-y-0.5">
-                  <div className="text-sm font-medium">{name}</div>
-                  <div className="flex items-center gap-2 text-xs">
-                    <code className="text-muted-foreground">{key}</code>
-                    <Badge size="sm" variant="success">
-                      <T>Low</T>
-                    </Badge>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="grid grid-cols-6 items-center gap-1 rounded-lg bg-muted/30 p-2">
-              {steps.map(([label, Icon], i) => {
-                const done = i < index;
-                const active = i === index;
-                const NodeIcon = done ? CheckIcon : Icon;
-                return (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={() => onChange(asanaPreviewStages[i]!)}
-                    aria-current={active ? "step" : undefined}
-                    className="flex min-w-0 cursor-pointer flex-col items-center gap-2 rounded-md py-2 hover:bg-accent/40 focus-visible:outline-ring"
-                  >
-                    <span
-                      className={cn(
-                        "wrap-anywhere text-center text-2xs @min-[36rem]/preview:text-xs",
-                        active ? "font-semibold text-info-foreground" : "text-muted-foreground",
-                      )}
-                    >
-                      {label}
-                    </span>
-                    <span
-                      className={cn(
-                        "grid place-items-center rounded-full border bg-background",
-                        active
-                          ? "size-8 border-info bg-info text-background ring-4 ring-info/20"
-                          : done
-                            ? "size-6 border-success/60 text-success"
-                            : "size-6 text-muted-foreground",
-                      )}
-                    >
-                      <NodeIcon className={active ? "size-4" : "size-3.5"} />
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <details className="group border-t text-xs">
-            <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-accent/40 [&::-webkit-details-marker]:hidden">
-              <span className="flex items-center gap-2 text-muted-foreground">
-                <PullRequestGlyph.merged className="size-4" />
-                {gt`${{ branches: SAMPLE_BATCH.length }} branches · 1 deployment · ${{ prs: SAMPLE_BATCH.length }} PRs`}
-              </span>
-              <span className="flex items-center gap-2 font-medium">
-                <T>View batch</T>
-                <ChevronRightIcon className="size-3.5 group-open:rotate-90" />
-              </span>
-            </summary>
-            <div className="space-y-2 border-t px-4 py-3">
-              {SAMPLE_BATCH.map(([key, , , pr]) => (
-                <div key={key} className="flex flex-wrap items-center gap-2">
-                  <GitBranchIcon className="size-3.5" />
-                  <code className="break-all">{branch(key)}</code>
-                  <ArrowRightIcon className="size-3.5" />
-                  <code>staging</code>
-                  <span className="ml-auto flex items-center gap-1.5 text-muted-foreground">
-                    <PullRequestGlyph.pullRequest className="size-3.5" />
-                    {complete ? `#${pr}` : "PR"}
-                    <ArrowRightIcon className="size-3.5" />
-                    <code>master</code>
-                  </span>
-                </div>
-              ))}
-              <p className="pt-1 text-muted-foreground">
-                <T>
-                  Each branch gets its own Playwright checks and PR. The batch shares one staging
-                  deployment. Drafts stay in T3 and master stays unmerged.
-                </T>
-              </p>
-            </div>
-          </details>
-        </div>
+        <p
+          aria-live="polite"
+          className={cn("text-xs font-medium", complete ? "text-success" : "text-info-foreground")}
+        >
+          {stepLabels[index]}
+        </p>
       </section>
+      <AsanaBatchProgress
+        project={`${SAMPLE_BATCH[0]![1]} · #18`}
+        local={{
+          label: localPassed ? gt`Passed` : stage === "local" ? gt`Testing locally` : gt`Pending`,
+          done: localPassed,
+          open: () => onChange("local"),
+        }}
+        deployment={{
+          label: deployed
+            ? gt`Staging`
+            : stage === "deploy"
+              ? gt`Deploying to staging`
+              : gt`Not deployed`,
+          done: deployed,
+          open: () => onChange("deploy"),
+        }}
+        staging={localPassed}
+        rows={SAMPLE_BATCH.map(([key, , title], i) => ({
+          id: key,
+          key,
+          title,
+          branch: branch(key),
+          status:
+            stage === "staging" && i > 0
+              ? "unverified"
+              : deployed || (stage === "local" && i === 0)
+                ? "passed"
+                : "pending",
+          openWorktree: () => onChange("code"),
+          openCheck: () => onChange(localPassed ? "staging" : "local"),
+        }))}
+        reportOpen={reportOpen}
+        openReport={() => setReportOpen(!reportOpen)}
+      />
+      {reportOpen && (
+        <section className="space-y-3 rounded-xl border px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-medium">{gt`Batch #${{ number: 18 }}`}</h3>
+            <span className="text-muted-foreground">
+              {gt`${{ branches: SAMPLE_BATCH.length }} branches · 1 deployment · ${{ prs: SAMPLE_BATCH.length }} PRs`}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {steps.map(([label, Icon], i) => (
+              <Button
+                key={label}
+                size="sm"
+                variant={index === i ? "secondary" : "ghost"}
+                aria-current={index === i ? "step" : undefined}
+                onClick={() => onChange(asanaPreviewStages[i]!)}
+              >
+                <Icon />
+                {label}
+              </Button>
+            ))}
+          </div>
+          <div className="space-y-2 border-t pt-3">
+            {SAMPLE_BATCH.map(([key, , name, pr]) => (
+              <div key={key} className="flex flex-wrap items-center gap-2">
+                <span className="basis-full font-medium">{name}</span>
+                <GitBranchIcon className="size-3.5" />
+                <code className="break-all">{branch(key)}</code>
+                <ArrowRightIcon className="size-3.5" />
+                <code>staging</code>
+                <span className="ml-auto flex items-center gap-1.5 text-muted-foreground">
+                  <PullRequestGlyph.pullRequest className="size-3.5" />
+                  {complete ? `#${pr}` : "PR"}
+                  <ArrowRightIcon className="size-3.5" />
+                  <code>master</code>
+                </span>
+              </div>
+            ))}
+            <p className="pt-1 text-muted-foreground">
+              <T>
+                Each branch gets its own Playwright checks and PR. The batch shares one staging
+                deployment. Drafts stay in T3 and master stays unmerged.
+              </T>
+            </p>
+          </div>
+        </section>
+      )}
       <section className={complete ? "order-last" : undefined}>
         <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
           <T>Needs review</T>

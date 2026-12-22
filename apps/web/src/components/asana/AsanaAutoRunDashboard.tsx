@@ -59,7 +59,7 @@ import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
-import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { AsanaBatchProgress } from "./AsanaBatchProgress";
 import { AsanaLocalActivity } from "./AsanaBatches";
 import { LocalRunSelection } from "./AsanaLocalRuns";
 import { AsanaStatusOptions } from "./AsanaStatusOptions";
@@ -1228,181 +1228,45 @@ function BatchProgress({ batch, projectName }: { batch: AsanaBatch; projectName:
   const gt = useGT();
   const { navigate } = useAutoRun();
   const { deployment: labels } = useAutoRunLabels();
-  const [map, setMap] = useState(true);
   const stage = batch.deployment;
-  const rows = batch.tasks;
   const ok = batch.status === "passed";
   const pending = isAsanaBatchActive(batch);
-  const checks = rows.map((task) => {
-    const failure = Boolean(
-      task.stagingFailure || (!stage && ["failed", "conflict", "changed"].includes(task.status)),
-    );
-    const success = stage
-      ? task.stagingEvidence?.revision === stage.commit
-      : task.status === "passed";
-    const label = failure
-      ? gt`Failed`
-      : success
-        ? gt`Passed`
-        : pending
-          ? gt`Pending`
-          : gt`Not verified`;
-    const Icon = failure ? CircleAlertIcon : success ? CircleCheckIcon : ClockIcon;
-    const tone = success
-      ? "text-success"
-      : failure
-        ? "text-warning-foreground"
-        : "text-muted-foreground";
-    return { task, label, Icon, success, tone };
-  });
-  const passed = checks.filter((c) => c.success).length;
+  const deployed = Boolean(
+    stage?.verifiedAt || stage?.status === "checking" || stage?.problem === "functional",
+  );
   return (
-    <section className="space-y-2.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-base font-semibold">
-          <T>Batch progress</T>
-        </h3>
-        {rows.length <= 4 && (
-          <ToggleGroup
-            aria-label={gt`Batch progress`}
-            value={[map ? "map" : "list"]}
-            onValueChange={([v]) => v && setMap(v === "map")}
-          >
-            <ToggleGroupItem value="map">
-              <T>Map</T>
-            </ToggleGroupItem>
-            <ToggleGroupItem value="list">
-              <T>List</T>
-            </ToggleGroupItem>
-          </ToggleGroup>
-        )}
-        <span className="ms-auto truncate text-xs text-muted-foreground">
-          {projectName} · {batch.stagingBranch}
-        </span>
-      </div>
-      <div className="divide-y overflow-hidden rounded-xl border bg-card">
-        {!map || rows.length > 4 ? (
-          <div className="divide-y">
-            {checks.map(({ task, label, Icon, tone }) => (
-              <button
-                key={task.threadId}
-                type="button"
-                onClick={() => navigate({ ...reportView(batch), taskId: task.threadId })}
-                className="flex w-full items-center gap-2 px-4 py-3 text-start text-sm hover:bg-muted focus-visible:outline-ring"
-              >
-                <code className="text-xs">{task.key}</code>
-                <span className="min-w-0 flex-1 truncate">{taskTitle(task)}</span>
-                <Icon className={`size-4 ${tone}`} />
-                {label}
-                <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="space-y-2 bg-muted/20 p-3">
-            <div className="grid grid-cols-4 text-center text-xs text-muted-foreground">
-              <span>
-                <T>Worktrees</T>
-              </span>
-              <span>
-                <T>Local batch</T>
-              </span>
-              <span>
-                <T>Staging</T>
-              </span>
-              <span>{stage ? gt`Site checks` : gt`Local checks`}</span>
-            </div>
-            <div className="grid grid-cols-4 items-center gap-2">
-              <div className="flex flex-col items-center gap-1.5">
-                {rows.map((t) => (
-                  <button
-                    key={t.threadId}
-                    type="button"
-                    aria-label={`${t.key} · ${t.branch}`}
-                    onClick={() => navigate({ tab: "local", id: t.threadId })}
-                    className="flex min-h-8 max-w-full items-center gap-1.5 rounded-lg border border-input bg-card px-2 text-xs hover:bg-popover focus-visible:outline-ring"
-                  >
-                    <GitBranchIcon className="hidden size-3.5 shrink-0 text-muted-foreground @xl:block" />
-                    <code className="truncate">{t.key}</code>
-                  </button>
-                ))}
-              </div>
-              {(
-                [
-                  [
-                    "local",
-                    LayersIcon,
-                    ok ? gt`Passed` : pending ? gt`Testing locally` : gt`Check required`,
-                    ok,
-                  ],
-                  [
-                    "staging",
-                    CloudUploadIcon,
-                    stage ? labels[stage.status] : gt`Not deployed`,
-                    Boolean(stage?.verifiedAt),
-                  ],
-                ] as const
-              ).map(([step, Icon, text, done]) => (
-                <div key={step} className="flex justify-center">
-                  <button
-                    type="button"
-                    aria-label={text}
-                    onClick={() =>
-                      navigate({
-                        tab: step === "staging" && ok ? "staging" : "batches",
-                        id: batch.id,
-                      })
-                    }
-                    className="relative flex min-h-9 max-w-full items-center justify-center gap-2 rounded-lg border border-input bg-popover px-3 py-1 text-xs shadow-xs hover:border-muted-foreground focus-visible:outline-ring"
-                  >
-                    <Icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="hidden min-w-0 wrap-anywhere @xl:block">{text}</span>
-                    {done && (
-                      <span className="absolute -bottom-1 right-2 size-2 rounded-full bg-success ring-2 ring-card" />
-                    )}
-                  </button>
-                </div>
-              ))}
-              <div className="flex flex-col items-center gap-1.5">
-                {checks.map(({ task, Icon, tone, label }) => (
-                  <button
-                    key={task.threadId}
-                    type="button"
-                    aria-label={`${task.key} · ${label}`}
-                    onClick={() => navigate({ ...reportView(batch), taskId: task.threadId })}
-                    className="flex min-h-8 max-w-full items-center gap-1 rounded-lg border border-input bg-card px-2 text-xs hover:bg-popover focus-visible:outline-ring"
-                  >
-                    <Icon className={`size-3.5 shrink-0 ${tone}`} />
-                    <code className="truncate">{task.key}</code>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1.5">
-            <span className="size-1.5 rounded-full bg-success" />
-            {gt`${{ count: rows.length }} approved`}
-          </span>
-          <span aria-live="polite">
-            {stage
-              ? gt`${{ passed }} of ${{ total: rows.length }} verified on staging`
-              : gt`${{ passed }} of ${{ total: rows.length }} passed locally`}
-          </span>
-          <span className="ms-auto">
-            <InlineButton
-              tone="muted"
-              touchTarget="padded"
-              onClick={() => navigate(reportView(batch))}
-            >
-              <T>View report</T>
-              <ChevronRightIcon className="size-3.5" />
-            </InlineButton>
-          </span>
-        </div>
-      </div>
-    </section>
+    <AsanaBatchProgress
+      project={`${projectName} · ${batch.stagingBranch}`}
+      local={{
+        label: ok ? gt`Passed` : pending ? gt`Testing locally` : gt`Check required`,
+        done: ok,
+        open: () => navigate({ tab: "batches", id: batch.id }),
+      }}
+      deployment={{
+        label: stage ? labels[stage.status] : gt`Not deployed`,
+        done: deployed,
+        open: () => navigate({ tab: ok ? "staging" : "batches", id: batch.id }),
+      }}
+      staging={Boolean(stage)}
+      rows={batch.tasks.map((task) => {
+        const failed = stage
+          ? task.stagingFailure
+          : ["failed", "conflict", "changed"].includes(task.status);
+        const passed = stage
+          ? stage.commit && task.stagingEvidence?.revision === stage.commit
+          : task.status === "passed";
+        return {
+          id: task.threadId,
+          key: task.key,
+          title: taskTitle(task),
+          branch: task.branch,
+          status: failed ? "failed" : passed ? "passed" : pending ? "pending" : "unverified",
+          openWorktree: () => navigate({ tab: "local", id: task.threadId }),
+          openCheck: () => navigate({ ...reportView(batch), taskId: task.threadId }),
+        };
+      })}
+      openReport={() => navigate(reportView(batch))}
+    />
   );
 }
 

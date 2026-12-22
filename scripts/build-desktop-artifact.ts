@@ -45,6 +45,7 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
+import { STIMMT_SIGNING_IDENTITY } from "./sign-stimmt-macos.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -66,6 +67,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.t3tools.t3code";
+const STIMMT_APP_ID = "io.github.deanmuller.t3-stimmt";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2944,19 +2946,19 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const productName = stimmt ? "T3 Stimmt" : resolveDesktopProductName(version);
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: stimmt ? "io.github.deanmuller.t3-stimmt" : DESKTOP_APP_ID,
+    appId: stimmt ? STIMMT_APP_ID : DESKTOP_APP_ID,
     productName,
     artifactName: stimmt
       ? "T3-Stimmt-${version}-${arch}.${ext}"
       : "T3-Code-${version}-${arch}.${ext}",
-    ...(stimmt && signed ? { forceCodeSigning: true } : {}),
+    ...(stimmt ? { forceCodeSigning: true } : {}),
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
     electronFuses: {
       enableNodeCliInspectArguments: false,
       // Nothing signs an unsigned macOS build after the flip, which voids its ad hoc signature.
-      resetAdHocDarwinSignature: platform === "mac" && !signed,
+      resetAdHocDarwinSignature: platform === "mac" && !signed && !stimmt,
     },
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
@@ -3062,6 +3064,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         },
       ],
       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
+      ...(stimmt && !signed
+        ? {
+            // "-" lets the hook run without a globally trusted identity. The hook pins the certificate.
+            identity: "-",
+            sign: path.join(repoRoot, "scripts/sign-stimmt-macos.ts"),
+            notarize: false,
+            timestamp: "none",
+          }
+        : {}),
       ...(macSigning ? { entitlements: macSigning.entitlementsPath } : {}),
       ...(macSigning?.provisioningProfilePath
         ? { provisioningProfile: macSigning.provisioningProfilePath }
@@ -4181,7 +4192,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       }
     : undefined;
   const macEntitlementsPath =
-    options.platform === "mac" && options.signed
+    options.platform === "mac" && (options.signed || stimmt)
       ? path.join(stageAppDir, "entitlements.mac.plist")
       : undefined;
   let macWebAuthn: MacWebAuthnEntitlements | undefined;
@@ -4419,6 +4430,21 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     });
   }
 
+  if (stimmt && !options.signed) {
+    const folder = options.arch === "x64" ? "mac" : `mac-${options.arch}`;
+    const app = path.join(stageDistDir, folder, "T3 Stimmt.app");
+    const requirement = `identifier "${STIMMT_APP_ID}" and certificate leaf = H"${STIMMT_SIGNING_IDENTITY}"`;
+    yield* runCommand(
+      ChildProcess.make("/usr/bin/codesign", [
+        "--verify",
+        "--deep",
+        "--strict",
+        `-R=${requirement}`,
+        app,
+      ]),
+      { label: "Verify T3 Stimmt internal signing identity", verbose: options.verbose },
+    );
+  }
   if (options.platform === "win") {
     yield* validateWindowsPackagedPayload({
       stageDistDir,
