@@ -4,9 +4,9 @@
 
 ### Internal releases
 
-On the signing Mac, run `T3CODE_DESKTOP_UPDATE_REPOSITORY=DeanMuller/t3-stimmt vp run dist:desktop:dmg:arm64 --build-version <version>` without `--signed`. The app uses the internal signing certificate and manual DMG updates. The build verifies the app's bundle ID and signing certificate before copying any artifacts. Keep the same key across versions. On a replacement Mac, import the original password-protected PKCS#12 backup into the login keychain and allow `codesign` to use the key. Keep the backup and password out of the repository and release artifacts.
+On the signing Mac, run `T3CODE_DESKTOP_UPDATE_REPOSITORY=DeanMuller/t3-stimmt vp run dist:desktop:dmg:arm64 --build-version <version>` without `--signed`. The app uses the internal signing certificate and the built-in macOS updater. The build verifies the app's bundle ID and signing certificate before copying any artifacts. Keep the same key across versions. On a replacement Mac, import the original password-protected PKCS#12 backup into the login keychain and allow `codesign` to use the key. Keep the backup and password out of the repository and release artifacts.
 
-Install the DMG manually. macOS may still warn about the unidentified developer. After switching from ad hoc signing, grant the app only the access it needs. Test the same operation again after installing the next build. Publish the DMG, ZIP, blockmaps and `latest-mac.yml` together as a GitHub release tagged `v<version>`. The sidebar and Settings use the feed to open that release for manual installation.
+Install the DMG manually for a new installation or when upgrading from v0.1.21 or earlier. Those builds require manual installation even when the new build supports in-app updates. macOS may still warn about the unidentified developer. After switching from ad hoc signing, grant the app only the access it needs. Test the same operation again after installing the next build. Publish the DMG, ZIP, blockmaps and `latest-mac.yml` together as a GitHub release tagged `v<version>`. From v0.1.22 onward, use **Check for Updates** on the stable channel to install the next release. Switching signing identities requires another manual installation.
 
 ### Developer ID releases
 
