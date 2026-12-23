@@ -98,6 +98,8 @@ const taskSig = (t: AsanaAutoRunTask) => [
   t.branch,
   t.projectGid,
   t.complexity,
+  t.commit,
+  t.feedback,
   asanaNeedsBrief(t),
 ];
 
@@ -274,6 +276,12 @@ function LaunchDialog(
                     <span className="truncate">{project?.title}</span>
                   </div>
                   <p className="wrap-anywhere text-sm font-medium">{taskTitle(task)}</p>
+                  {task.feedback && (
+                    <p className="wrap-anywhere border-s-2 ps-2 text-xs">
+                      <span className="font-medium">{gt`Follow-up request`}</span> ·{" "}
+                      {task.feedback.excerpt}
+                    </p>
+                  )}
                   {task.explanation && (
                     <p className="text-xs text-muted-foreground">{task.explanation}</p>
                   )}

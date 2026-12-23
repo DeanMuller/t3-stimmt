@@ -325,7 +325,11 @@ export function BriefField({
   const required = asanaNeedsBrief(task);
   return (
     <label className={className}>
-      {required ? gt`Clarify the scope to continue` : gt`Instructions (optional)`}
+      {task.feedback
+        ? gt`Describe only the remaining change`
+        : required
+          ? gt`Clarify the scope to continue`
+          : gt`Instructions (optional)`}
       <Textarea
         size="sm"
         rows={2}

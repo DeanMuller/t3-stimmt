@@ -246,7 +246,11 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
   it.effect("disables shell access when estimating externally supplied tasks", () =>
     withFakeCodexEnv(
       {
-        output: JSON.stringify({ complexity: "medium", explanation: "Shared template." }),
+        output: JSON.stringify({
+          followUp: false,
+          complexity: "medium",
+          explanation: "Shared template.",
+        }),
         requireArg: "--config features.shell_tool=false",
       },
       (generation) =>

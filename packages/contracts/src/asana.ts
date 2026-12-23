@@ -349,6 +349,21 @@ const AsanaAssessment = Schema.Struct({
     "override",
   ]),
   explanation: Schema.optional(Schema.String),
+  trigger: Schema.optional(
+    Schema.Struct({
+      source: Schema.Literals([
+        "title",
+        "description",
+        "comment",
+        "subtask",
+        "dependency",
+        "tag",
+        "status",
+        "section",
+      ]),
+      term: Schema.String,
+    }),
+  ),
 });
 export type AsanaAssessment = typeof AsanaAssessment.Type;
 export const AsanaWorkMatch = Schema.Literals([
@@ -369,6 +384,11 @@ const AsanaAutoRunTask = Schema.Struct({
   modifiedAt: Schema.NullOr(Schema.String),
   ...AsanaAssessment.fields,
   assessment: Schema.optional(AsanaAssessment),
+  assessmentVersion: Schema.optional(Schema.Number),
+  commit: Schema.optional(Schema.Struct({ hash: Schema.String, at: Schema.Number })),
+  feedback: Schema.optional(
+    Schema.Struct({ gid: Schema.String, at: Schema.Number, excerpt: Schema.String }),
+  ),
   assessmentModel: Schema.optional(Schema.NullOr(Schema.String)),
   override: Schema.optional(AsanaComplexity),
   work: Schema.optional(AsanaWorkMatch),
@@ -417,7 +437,9 @@ export const isAsanaLocalRunnable = (task: AsanaAutoRunTask) =>
   );
 
 export const asanaNeedsBrief = (task: AsanaAutoRunTask) =>
-  task.complexity === "unclear" || task.assessment?.complexity === "unclear";
+  Boolean(task.feedback) ||
+  task.complexity === "unclear" ||
+  task.assessment?.complexity === "unclear";
 
 export const AsanaLocalStart = Schema.Struct({
   ...AsanaWorkspaceSelection.fields,

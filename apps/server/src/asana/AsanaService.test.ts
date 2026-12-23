@@ -28,7 +28,6 @@ import {
   ThreadId,
   type AsanaLocalRun,
   type AsanaTaskSummary,
-  type AsanaWorkMatch,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -38,7 +37,7 @@ import * as ServerConfig from "../config.ts";
 import * as Processes from "../processRunner.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { AsanaChecks } from "./AsanaChecks.ts";
+import { AsanaChecks, type ExistingWork } from "./AsanaChecks.ts";
 import {
   applyAsanaDecision,
   asanaCandidates,
@@ -1030,16 +1029,80 @@ describe("AsanaService", () => {
       const c = candidate(patch);
       return classifyAsanaTask(c, { task: c.task, comments: [], subtasks: [] });
     };
+    const display = classify({ notes: "Toon de prijs naast de afbeelding." });
+    expect(display.reason).toBe("presentation");
+    expect(classify({ notes: "Toon de prijs en wijzig de prijsberekening." }).reason).toBe(
+      "restricted",
+    );
+    expect(classify({ notes: "Delete customer accounts." }).assessment?.trigger).toEqual({
+      source: "description",
+      term: "Delete",
+    });
+    const previous = { hash: "c".repeat(40), at: Date.parse("2026-03-19T13:00:00Z") };
+    const feedbackTask = candidate({ name: "Mobile product list" });
+    const reply = (text: string) =>
+      classifyAsanaTask(
+        feedbackTask,
+        {
+          task: feedbackTask.task,
+          subtasks: [],
+          comments: [
+            {
+              gid: "reply",
+              text,
+              authorName: "Test",
+              resourceSubtype: "comment_added",
+              createdAt: "2026-03-23T12:00:00Z",
+            },
+          ],
+        },
+        previous,
+      );
+    for (const text of [
+      "Thanks for the fix!",
+      "Looks good",
+      "Can you give me a status update?",
+      "Bedankt voor de aanpassing.",
+    ]) {
+      expect(reply(text).feedback).toBeUndefined();
+    }
+    const reopen = reply("Looks good, but could you restore the original button?");
+    expect(reopen.feedback?.gid).toBe("reply");
+    const estimate = withModelAssessment(reopen, {
+      followUp: true,
+      complexity: "low",
+      explanation: "Restore the existing control.",
+    });
+    expect(applyAsanaDecision(estimate, undefined, undefined)).toMatchObject({
+      complexity: "low",
+      decision: "review",
+    });
+    expect(asanaNeedsBrief(estimate)).toBe(true);
+    const failedEstimate = withModelAssessment(reopen, null);
+    expect(failedEstimate.feedback).toEqual(reopen.feedback);
+    expect(isAsanaLocalRunnable(failedEstimate)).toBe(false);
+    expect(
+      withModelAssessment(reopen, {
+        followUp: false,
+        complexity: "unclear",
+        explanation: "Already done.",
+      }).feedback,
+    ).toBeUndefined();
+    expect(reply("Please change the price calculation.").reason).toBe("restricted");
     const low = classify({});
     expect(low.decision).toBe("candidate");
     const fields = classify({ name: "Producttabel", notes: "Toon de tekst uit metafields." });
     expect(fields.complexity).toBe("medium");
     expect(
-      withModelAssessment(fields, { complexity: "low", explanation: "Just text." }).decision,
+      withModelAssessment(fields, { followUp: false, complexity: "low", explanation: "Just text." })
+        .decision,
     ).toBe("review");
     expect(
-      withModelAssessment(low, { complexity: "high", explanation: "Needs an integration." })
-        .decision,
+      withModelAssessment(low, {
+        followUp: false,
+        complexity: "high",
+        explanation: "Needs an integration.",
+      }).decision,
     ).toBe("manual");
     expect(applyAsanaDecision(withModelAssessment(low, null), undefined, "low").decision).toBe(
       "review",
@@ -1126,8 +1189,9 @@ describe("AsanaService", () => {
       let pages = 0;
       let details = 0;
       let repeat = false;
-      const matches = new Map<string, AsanaWorkMatch>();
+      const matches = new Map<string, ExistingWork>();
       const estimates: string[] = [];
+      let feedback = "";
       let checkedKeys: readonly string[] = [];
       const client = makeFakeHttpClient(({ url, method }) => {
         methods.push(method);
@@ -1171,9 +1235,25 @@ describe("AsanaService", () => {
             status: 200,
             body: {
               data:
-                gid === "2"
-                  ? [{ gid: "1", type: "comment", text: "Affects VAT rounding", created_at: at }]
-                  : [],
+                gid === "0" && feedback
+                  ? [
+                      { gid: "recent", type: "comment", text: feedback, created_at: at },
+                      {
+                        gid: "old",
+                        type: "comment",
+                        text: "Foto, prijs, naam. Het kruisje om een product te verwijderen.",
+                        created_at: "2026-03-19T13:00:00Z",
+                      },
+                      {
+                        gid: "reply",
+                        type: "comment",
+                        text: "De link op de PDP te verwijderen/verbergen. Wil je die daar wel tonen?",
+                        created_at: "2026-03-22T13:00:00Z",
+                      },
+                    ]
+                  : gid === "2"
+                    ? [{ gid: "1", type: "comment", text: "Affects VAT rounding", created_at: at }]
+                    : [],
             },
           };
         }
@@ -1200,6 +1280,7 @@ describe("AsanaService", () => {
               estimates.push(detail.task.gid);
               return Effect.succeed({
                 complexity: "medium",
+                followUp: Boolean(feedback),
                 explanation: "Changes a shared theme component.",
               });
             },
@@ -1442,6 +1523,42 @@ describe("AsanaService", () => {
           decision: "skipped",
           work: "branch",
         });
+        const commit = { hash: "b".repeat(40), at: Date.parse("2026-03-21T00:00:00Z") };
+        matches.set("MI-315", commit);
+        feedback =
+          "Lijkt me wel handig zodat mensen op de productpagina verder kunnen vergelijken.";
+        yield* run.scan;
+        const follow = yield* after(10);
+        expect(follow.tasks[0]).toMatchObject({
+          decision: "review",
+          feedback: { gid: "recent" },
+          commit,
+        });
+        expect(isAsanaLocalRunnable(follow.tasks[0]!)).toBe(true);
+        const followSelection = {
+          ...selection,
+          scanAt: follow.history[0]!.finishedAt,
+          tasks: [
+            { ...request, complexity: "medium" as const, brief: "Restore the existing control." },
+          ],
+        };
+        expect((yield* run.prepare(followSelection))[0]?.notes).toContain(feedback);
+        expect(
+          (yield* Effect.result(
+            run.prepare({
+              ...followSelection,
+              tasks: [{ ...followSelection.tasks[0]!, brief: "" }],
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        feedback = "Please change the price calculation.";
+        expect((yield* Effect.result(run.prepare(followSelection)))._tag).toBe("Failure");
+        matches.set("MI-315", "branch");
+        expect((yield* Effect.result(run.prepare(followSelection)))._tag).toBe("Failure");
+        matches.set("MI-315", { ...commit, at: Date.parse(at) });
+        yield* run.scan;
+        const finished = yield* after(11);
+        expect(finished.tasks[0]).toMatchObject({ decision: "skipped", work: "commit" });
         yield* asana.setConfig({ workspaceGid: "different" });
         const disconnected = yield* run.changes.pipe(Stream.runHead, Effect.map(Option.getOrThrow));
         expect(disconnected.tasks).toEqual([]);
@@ -1455,7 +1572,7 @@ describe("AsanaService", () => {
         );
         expect(restored.nextScanAt).toBeNull();
         expect(restored.config?.enabled).toBe(false);
-        expect(restored.history).toEqual(unfiltered.history);
+        expect(restored.history).toEqual(finished.history);
         expect(pages).toBe(before);
         expect(new Set(methods)).toEqual(new Set(["GET"]));
       }).pipe(Effect.provide(AsanaAutoRun.layer.pipe(Layer.provideMerge(dependencies))));

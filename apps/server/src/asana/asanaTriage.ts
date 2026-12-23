@@ -33,23 +33,79 @@ const LOCKED_REASONS = new Set(["restricted", "dependency", "modelFailed"]);
 const decisionFor = (c: AsanaComplexity) =>
   c === "low" ? "candidate" : c === "high" ? "manual" : "review";
 
-function assess(task: AsanaTaskSummary, detail: AsanaTaskDetail): AsanaAssessment {
-  const req = `${task.name} ${task.notes}`;
-  if (SENSITIVE.test(req)) return { complexity: "high", decision: "manual", reason: "restricted" };
-  let ctx = req;
-  for (const t of task.tags) ctx += " " + t.name;
-  for (const c of detail.comments) ctx += " " + c.text;
-  for (const s of detail.subtasks) ctx += " " + s.name;
-  for (const d of detail.dependencies ?? []) if (d.name) ctx += " " + d.name;
-  if (SENSITIVE.test(ctx)) return { complexity: "high", decision: "manual", reason: "restricted" };
-  if (task.numSubtasks >= 4 || COMPLEX.test(ctx))
-    return { complexity: "high", decision: "manual", reason: "complex" };
+type Trigger = NonNullable<AsanaAssessment["trigger"]>;
+type Field = readonly [Trigger["source"], string];
+
+function matched(fields: readonly Field[], pattern: RegExp): Trigger | undefined {
+  for (const [source, text] of fields) {
+    const term = pattern.exec(text)?.[0];
+    if (term) return { source, term: term.slice(0, 48) };
+  }
+  return undefined;
+}
+
+// Only mask the display phrase. A second operation in the same sentence still needs checking.
+const DISPLAY_PRICE =
+  /\b(?:(?:show|display|align|style|hide|toon|verberg|weergave van) (?:the |de |het |existing |bestaande |product )*(?:price|prijs)|(?:prijs|price) (?:tonen|weergeven|verbergen|uitlijnen|label|font|spacing|display|alignment|position)|prijs(?:weergave|label|opmaak))\b/gi;
+const REMOVE_CONTROL =
+  /\b(?:(?:remove|delete) (?:the |a |an )?(?:product|item) from (?:the )?(?:comparison|compare list)|(?:remove|delete) (?:the |a )?(?:link|icon|button)|(?:link|knop|icoon|icoontje) (?:op (?:de |het )?\w+ )?(?:te )?verwijderen|(?:product|item) (?:uit|van) (?:de )?(?:vergelijker|vergelijking|vergelijkingslijst) (?:te )?verwijderen)\b/gi;
+const REQUEST =
+  /\b(?:could you|can (?:you|we)|should|still (?:broken|missing|fails)|doesn['’]t work|not working|bring back|restore|add|fix|change|show|move|adjust|missing|please (?:update|remove|revert|use|make|include|replace)|graag|kun(?:nen)? (?:je|jullie|we)|kan (?:je|dit|deze|het)|zou (?:je|dit|het)|lijkt me (?:wel )?handig|verwacht ik|ontbreekt|werkt (?:nog steeds |nog )?niet|toevoegen|aanpassen|terugzetten|terugplaatsen|tonen|weergeven)\b/i;
+const RESOLVED =
+  /\b(?:no longer needed|never mind|all good|looks good|fixed now|niet meer nodig|laat maar|opgelost|mag (?:hij |het |zo )*live|staat (?:klaar |op )*staging|thanks for (?:the |this |your )?(?:fix|change)|bedankt voor (?:de |het )?aanpassing)\b/i;
+const STATUS_QUESTION =
+  /\b(?:any updates?|(?:what is|what's) the status|when (?:will|can)|hoe staat het|wanneer (?:kan|komt|is)|status ?update)\b/i;
+
+function requestsChange(text: string) {
+  const request = text.split(/\b(?:but|however|maar|alleen)\b/i).at(-1)!;
+  return REQUEST.test(request) && !RESOLVED.test(request) && !STATUS_QUESTION.test(request);
+}
+
+function assess(
+  task: AsanaTaskSummary,
+  detail: AsanaTaskDetail,
+  comments: readonly string[],
+  followUp: boolean,
+): AsanaAssessment {
+  const fields: Field[] = [
+    ["title", task.name],
+    ["description", task.notes],
+    ...task.tags.map((t) => ["tag", t.name] as const),
+    ...comments.map((text) => ["comment", text] as const),
+    ...detail.subtasks.map((t) => ["subtask", t.name] as const),
+    ...(detail.dependencies ?? []).map((t) => ["dependency", t.name ?? ""] as const),
+  ];
+  const sensitive = matched(
+    fields.map(([source, text]) => [
+      source,
+      text.replace(DISPLAY_PRICE, " ").replace(REMOVE_CONTROL, " "),
+    ]),
+    SENSITIVE,
+  );
+  if (sensitive)
+    return { complexity: "high", decision: "manual", reason: "restricted", trigger: sensitive };
+  const scope = followUp
+    ? fields.filter(([source]) => source !== "description" && source !== "title")
+    : fields;
+  const complex = matched(scope, COMPLEX);
+  if (task.numSubtasks >= 4 || complex)
+    return { complexity: "high", decision: "manual", reason: "complex", trigger: complex };
   if (detail.dependencies?.length)
     return { complexity: "unclear", decision: "review", reason: "dependency" };
-  if (task.numSubtasks > 0 || SHARED.test(ctx))
-    return { complexity: "medium", decision: "review", reason: "shared" };
-  if (PRESENTATION.test(task.name) && req.length < 700 && task.notes.trim())
-    return { complexity: "low", decision: "candidate", reason: "presentation" };
+  const shared = matched(scope, SHARED);
+  if (task.numSubtasks > 0 || shared)
+    return { complexity: "medium", decision: "review", reason: "shared", trigger: shared };
+  const presentation = matched(followUp ? scope : [["title", task.name]], PRESENTATION);
+  if (
+    presentation &&
+    (followUp || (task.name.length + task.notes.length < 700 && task.notes.trim()))
+  )
+    return {
+      complexity: "low",
+      decision: followUp ? "review" : "candidate",
+      reason: "presentation",
+      trigger: presentation,
+    };
   return { complexity: "unclear", decision: "review", reason: "unclear" };
 }
 
@@ -86,28 +142,34 @@ export function asanaCandidates(
       : !active.has(match.projectId)
         ? "unmapped"
         : null;
+    let trigger: Trigger | undefined;
     if (!reason) {
-      let status = `${task.status ?? ""} ${task.assigneeSectionName ?? ""}`;
-      for (const tag of task.tags) status += " " + tag.name;
+      const fields: Field[] = [
+        ["status", task.status ?? ""],
+        ["section", task.assigneeSectionName ?? ""],
+      ];
+      for (const tag of task.tags) fields.push(["tag", tag.name]);
       for (const m of task.memberships)
-        if (m.section && selected.has(m.project.gid)) status += " " + m.section.name;
-      reason = LATER_STAGE.test(status)
-        ? "laterStage"
-        : NEEDS_INFO.test(status)
-          ? "needsInfo"
-          : BLOCKED.test(status)
-            ? "blocked"
-            : conflict
-              ? "keyConflict"
-              : !branch
-                ? "missingKey"
-                : null;
+        if (m.section && selected.has(m.project.gid)) fields.push(["section", m.section.name]);
+      for (const [rule, pattern] of [
+        ["laterStage", LATER_STAGE],
+        ["needsInfo", NEEDS_INFO],
+        ["blocked", BLOCKED],
+      ] as const) {
+        trigger = matched(fields, pattern);
+        if (trigger) {
+          reason = rule;
+          break;
+        }
+      }
+      reason ??= conflict ? "keyConflict" : !branch ? "missingKey" : null;
     }
     items.push({
       task,
       identity,
       reason,
       row: {
+        trigger,
         gid: task.gid,
         name: task.name,
         titleKey: conflict,
@@ -137,6 +199,8 @@ export function asanaCandidates(
 export function classifyAsanaTask(
   candidate: ReturnType<typeof asanaCandidates>[number],
   detail: AsanaTaskDetail | null,
+  commit?: AsanaAutoRunTask["commit"],
+  useModel = false,
 ): AsanaAutoRunTask {
   if (!detail || detail.task.completed || detail.task.modifiedAt !== candidate.task.modifiedAt)
     return {
@@ -146,8 +210,39 @@ export function classifyAsanaTask(
       decision: "review",
       reason: "unavailable",
     };
-  const assessment = assess(candidate.task, detail);
-  return { ...candidate.row, ...assessment, assessment };
+  const recent = commit
+    ? detail.comments
+        .filter((c) => Date.parse(c.createdAt) > commit.at)
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    : detail.comments;
+  const last = commit && recent[0];
+  const text = last?.text
+    .replace(/https?:\/\/\S+|\S+@\S+\.\S+|[\w-]{40,}/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const feedback =
+    last && text && (useModel || requestsChange(text))
+      ? {
+          gid: last.gid,
+          at: Date.parse(last.createdAt),
+          excerpt: text.length > 320 ? text.slice(0, 319) + "…" : text,
+        }
+      : undefined;
+  const assessment = assess(
+    candidate.task,
+    detail,
+    recent.map((c) => c.text),
+    Boolean(feedback),
+  );
+  // No model is consulted for locked work. An acknowledgement alone cannot reopen it.
+  const locked = assessment.decision === "manual" || assessment.reason === "dependency";
+  return {
+    ...candidate.row,
+    ...assessment,
+    assessment,
+    commit,
+    feedback: locked && text && !requestsChange(text) ? undefined : feedback,
+  };
 }
 
 export function withModelAssessment(
@@ -161,11 +256,12 @@ export function withModelAssessment(
     !result || !explanation
       ? { complexity: "unclear", decision: "review", reason: "modelFailed" }
       : (() => {
-          // An estimate can raise risk. A low estimate still needs a narrow, explicit presentation change.
+          // Follow-ups always require a separate brief, even for a low estimate.
+          const allowLow =
+            prior.decision === "candidate" ||
+            (task.feedback && result.followUp && prior.complexity !== "medium");
           const complexity =
-            result.complexity === "low" && prior.decision !== "candidate"
-              ? prior.complexity
-              : result.complexity;
+            result.complexity === "low" && !allowLow ? prior.complexity : result.complexity;
           return {
             complexity,
             decision: decisionFor(complexity),
@@ -173,7 +269,16 @@ export function withModelAssessment(
             explanation,
           };
         })();
-  return { ...task, ...assessment, assessment };
+  return {
+    ...task,
+    ...assessment,
+    assessment,
+    trigger: assessment.trigger,
+    feedback:
+      result?.followUp || (!result && task.feedback && requestsChange(task.feedback.excerpt))
+        ? task.feedback
+        : undefined,
+  };
 }
 
 export function applyAsanaDecision(
@@ -183,11 +288,22 @@ export function applyAsanaDecision(
 ): AsanaAutoRunTask {
   const base = task.assessment;
   if (!base) return { ...task, work };
-  const row = { ...task, ...base, work, override, complexity: override ?? base.complexity };
+  const correction = base.decision === "manual" ? undefined : override;
+  const row = {
+    ...task,
+    ...base,
+    work,
+    override: correction,
+    complexity: correction ?? base.complexity,
+  };
   if (work === "unchecked")
     return base.decision === "manual" ? row : { ...row, decision: "review", reason: "unchecked" };
   if (work) return { ...row, decision: "skipped", reason: "existing" };
-  return !override || LOCKED_REASONS.has(base.reason)
-    ? row
-    : { ...row, reason: "override", decision: decisionFor(override) };
+  if (LOCKED_REASONS.has(base.reason) || base.decision === "manual") return row;
+  const decision = override ? decisionFor(override) : base.decision;
+  return {
+    ...row,
+    reason: override ? "override" : base.reason,
+    decision: task.feedback && decision === "candidate" ? "review" : decision,
+  };
 }

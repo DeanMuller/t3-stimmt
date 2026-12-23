@@ -123,6 +123,7 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export const TaskAssessment = Schema.Struct({
+  followUp: Schema.Boolean,
   complexity: Schema.Literals(["low", "medium", "high", "unclear"]),
   explanation: Schema.String,
 });

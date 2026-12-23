@@ -24,7 +24,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { nextScheduledRunAt } from "../scheduledTasks/Schedule.ts";
 import { forkParked } from "../serverActivation.ts";
-import { ASANA_ASSESSMENT_MODEL, AsanaChecks } from "./AsanaChecks.ts";
+import { ASANA_ASSESSMENT_MODEL, AsanaChecks, type ExistingWork } from "./AsanaChecks.ts";
 import * as AsanaService from "./AsanaService.ts";
 import {
   asanaFailure,
@@ -39,6 +39,8 @@ import {
   classifyAsanaTask,
   withModelAssessment,
 } from "./asanaTriage.ts";
+
+const assessmentVersion = 2;
 
 const empty: AsanaAutoRunState = {
   config: null,
@@ -207,7 +209,7 @@ const make = Effect.gen(function* () {
         const keys = keysByProject.get(project.projectId) ?? [];
         return [
           project.projectId,
-          keys.length ? yield* checks.existing(project, keys) : new Map(),
+          keys.length ? yield* checks.existing(project, keys) : new Map<string, ExistingWork>(),
         ] as const;
       }),
       { concurrency: 4 },
@@ -244,6 +246,8 @@ const make = Effect.gen(function* () {
         const row = taskByGid.get(req.gid);
         const candidate = candByGid.get(req.gid);
         const mapping = row ? configByGid.get(row.projectGid) : undefined;
+        const existing = row?.key ? work.get(req.projectId)?.get(row.key) : undefined;
+        const commit = typeof existing === "object" ? existing : undefined;
         const expectedModel = row ? asanaRunModel(config, row.complexity) : undefined;
         if (
           !row?.key ||
@@ -259,14 +263,17 @@ const make = Effect.gen(function* () {
           !isAsanaBranchName(req.baseRef) ||
           (asanaNeedsBrief(row) && !req.brief.trim()) ||
           !work.has(req.projectId) ||
-          work.get(req.projectId)?.has(row.key) ||
+          typeof existing === "string" ||
+          !Equal.equals(commit, row.commit) ||
+          Boolean(commit) !== Boolean(row.feedback) ||
           (mapping.staging && (req.baseRef !== "master" || isDeploymentBranch(req.branch)))
         )
           return yield* stale;
         const detail = yield* asana.taskDetail({ taskGid: row.gid, forceRefresh: true });
-        const fresh = classifyAsanaTask(candidate, detail);
+        const fresh = classifyAsanaTask(candidate, detail, commit, Boolean(row.assessmentModel));
         if (
           detail.task.gid !== row.gid ||
+          !Equal.equals(row.feedback, fresh.feedback) ||
           !isAsanaLocalRunnable(fresh) ||
           (fresh.complexity === "unclear" &&
             !req.brief.trim() &&
@@ -278,7 +285,7 @@ const make = Effect.gen(function* () {
           projectGid: row.projectGid,
           key: row.key,
           name: row.name,
-          notes: detail.task.notes,
+          notes: row.feedback ? row.feedback.excerpt : detail.task.notes,
           stagingBranch: mapping.stagingBranch ?? "staging",
         };
       }),
@@ -296,65 +303,62 @@ const make = Effect.gen(function* () {
       yield* fetchCandidates(config);
     const cache = new Map(previous.map((task) => [task.gid, task]));
     const assessmentModel = config.useModel === true ? ASANA_ASSESSMENT_MODEL : null;
-    // Overlap existing-work checks (git + PR API) with Asana taskDetail + model scoring.
-    const { work, scored } = yield* Effect.all(
-      {
-        work: loadWork,
-        scored: Effect.forEach(
-          candidates,
-          Effect.fnUntraced(function* (candidate) {
-            if (candidate.held) return { task: candidate.held, held: true as const };
-            const row = candidate.row;
-            const old = cache.get(row.gid);
-            const unchanged = Boolean(
-              row.modifiedAt && old && Equal.equals(taskSnapshot(old), taskSnapshot(row)),
-            );
-            if (
-              unchanged &&
-              old?.assessment &&
-              old.assessment.reason !== "modelFailed" &&
-              old.assessmentModel === assessmentModel
-            )
-              return { task: { ...old, ...row }, held: false as const, override: old.override };
-            const detail = yield* asana.taskDetail({ taskGid: row.gid, forceRefresh: true }).pipe(
-              Effect.catchTags({
-                AsanaServiceError: (e) =>
-                  e.reason === "not-found" ? Effect.succeed(null) : Effect.fail(e),
-              }),
-            );
-            let assessed = classifyAsanaTask(candidate, detail);
-            if (
-              assessmentModel &&
-              detail &&
-              assessed.assessment &&
-              assessed.decision !== "manual" &&
-              assessed.reason !== "dependency"
-            )
-              assessed = withModelAssessment(
-                assessed,
-                yield* checks.estimate(configByGid.get(row.projectGid)!.projectId, detail),
-              );
-            return {
-              task: { ...assessed, assessmentModel },
-              held: false as const,
-              override: unchanged ? old?.override : undefined,
-            };
+    const work = yield* loadWork;
+    const tasks = yield* Effect.forEach(
+      candidates,
+      Effect.fnUntraced(function* (candidate) {
+        if (candidate.held) return candidate.held;
+        const row = candidate.row;
+        const projectId = configByGid.get(row.projectGid)!.projectId;
+        const existing = row.key ? work.get(projectId)?.get(row.key) : undefined;
+        const commit = typeof existing === "object" ? existing : undefined;
+        const old = cache.get(row.gid);
+        const unchanged =
+          row.modifiedAt &&
+          old &&
+          Equal.equals(taskSnapshot(old), taskSnapshot(row)) &&
+          Equal.equals(old.commit, commit);
+        const decide = (task: AsanaAutoRunTask) =>
+          applyAsanaDecision(
+            task,
+            typeof existing === "string"
+              ? existing
+              : commit && !task.feedback
+                ? "commit"
+                : undefined,
+            unchanged ? old.override : undefined,
+          );
+        if (
+          unchanged &&
+          old.assessmentVersion === assessmentVersion &&
+          old.assessment &&
+          old.assessment.reason !== "modelFailed" &&
+          old.assessmentModel === assessmentModel
+        )
+          return decide(old);
+        const detail = yield* asana.taskDetail({ taskGid: row.gid, forceRefresh: true }).pipe(
+          Effect.catchTags({
+            AsanaServiceError: (e) =>
+              e.reason === "not-found" ? Effect.succeed(null) : Effect.fail(e),
           }),
-          { concurrency: 6 },
-        ),
-      },
-      { concurrency: 2 },
-    );
-    const tasks = scored.map((entry) =>
-      entry.held
-        ? entry.task
-        : applyAsanaDecision(
-            entry.task,
-            entry.task.key
-              ? work.get(configByGid.get(entry.task.projectGid)!.projectId)?.get(entry.task.key)
-              : undefined,
-            entry.override,
-          ),
+        );
+        let assessed = classifyAsanaTask(candidate, detail, commit, Boolean(assessmentModel));
+        if (
+          assessmentModel &&
+          detail &&
+          assessed.assessment &&
+          assessed.decision !== "manual" &&
+          assessed.reason !== "dependency" &&
+          (!commit || assessed.feedback)
+        ) {
+          assessed = withModelAssessment(
+            assessed,
+            yield* checks.estimate(projectId, detail, commit),
+          );
+        }
+        return decide({ ...assessed, assessmentVersion, assessmentModel });
+      }),
+      { concurrency: 6 },
     );
     return { assigned: assigned.length, excludedByStatus, tasks };
   });

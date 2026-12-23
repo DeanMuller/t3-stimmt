@@ -867,7 +867,8 @@ function ScanResults(p: {
     ["", gt`All tasks`, () => true],
     ["model", gt`Model estimates`, (t) => Boolean(t.explanation)],
     ["conflict", gt`Task ID conflicts`, (t) => Boolean(t.titleKey)],
-    ["work", gt`Existing work`, (t) => Boolean(t.work && t.work !== "unchecked")],
+    ["followUp", gt`Follow-up requests`, (t) => Boolean(t.feedback)],
+    ["work", gt`Existing work`, (t) => Boolean(t.commit || (t.work && t.work !== "unchecked"))],
     ["overrides", gt`Manual overrides`, (t) => Boolean(t.override)],
     [
       "incomplete",
@@ -941,6 +942,16 @@ function ScanResults(p: {
     modelFailed: gt`Model unavailable`,
     override: gt`Manual override`,
   } satisfies Record<AsanaAutoRunTask["reason"], string>;
+  const sources = {
+    title: gt`Title`,
+    description: gt`Description`,
+    comment: gt`Comment`,
+    subtask: gt`Subtask`,
+    dependency: gt`Dependency`,
+    tag: gt`Tag`,
+    status: gt`Status`,
+    section: gt`Section`,
+  };
   const workLabels = {
     thread: gt`Matching T3 thread`,
     branch: gt`Matching branch`,
@@ -1226,7 +1237,10 @@ function ScanResults(p: {
                   const reason =
                     task.reason === "existing" && task.work
                       ? workLabels[task.work]
-                      : labels[task.reason];
+                      : task.feedback && runnable
+                        ? gt`Follow-up request`
+                        : labels[task.reason];
+                  const trigger = task.assessment?.trigger ?? task.trigger;
                   const isPicked = pickedSet.has(task.gid);
                   return (
                     <div key={task.gid} className="flex items-start gap-3">
@@ -1293,19 +1307,48 @@ function ScanResults(p: {
                             </div>
                             <ChevronRightIcon className="col-start-2 row-start-1 row-end-3 size-4 shrink-0 text-muted-foreground group-open:rotate-90" />
                           </summary>
-                          {task.assessment && (
+                          {(task.assessment || trigger) && (
                             <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2.5 text-xs">
                               <div className="min-w-40 flex-1 space-y-1">
-                                <p className="font-medium">
-                                  {labels[task.assessment.reason]} ·{" "}
-                                  {levels[task.assessment.complexity]}
-                                </p>
+                                {task.commit && (
+                                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-muted-foreground">
+                                    {workLabels.commit} <code>{task.commit.hash.slice(0, 9)}</code>{" "}
+                                    ·{" "}
+                                    {formatDateTimeTimestamp(
+                                      new Date(task.commit.at).toISOString(),
+                                      format,
+                                    )}
+                                  </div>
+                                )}
+                                {task.feedback && (
+                                  <div className="my-2 space-y-1 border-s-2 ps-2">
+                                    <p className="font-medium">
+                                      {gt`Follow-up request`} ·{" "}
+                                      {formatDateTimeTimestamp(
+                                        new Date(task.feedback.at).toISOString(),
+                                        format,
+                                      )}
+                                    </p>
+                                    <p className="wrap-anywhere">{task.feedback.excerpt}</p>
+                                  </div>
+                                )}
+                                {task.assessment && (
+                                  <p className="font-medium">
+                                    {labels[task.assessment.reason]} ·{" "}
+                                    {levels[task.assessment.complexity]}
+                                  </p>
+                                )}
+                                {trigger && (
+                                  <p className="wrap-anywhere text-muted-foreground">
+                                    {gt`Matched “${{ term: trigger.term }}” in ${{ source: sources[trigger.source] }}`}
+                                  </p>
+                                )}
                                 {task.explanation && (
                                   <p className="wrap-anywhere text-muted-foreground">
                                     {task.explanation}
                                   </p>
                                 )}
-                                {!runnable && task.assessment.complexity === "high" && (
+                                {!runnable && task.assessment?.complexity === "high" && (
                                   <p>
                                     <T>
                                       A complexity override cannot make a high-risk task eligible.
@@ -1316,33 +1359,39 @@ function ScanResults(p: {
                                   <p>{labels.unchecked}</p>
                                 )}
                               </div>
-                              {success && p.onOverride && (
-                                <OptionSelect
-                                  value={task.override ?? ""}
-                                  display={task.override ? levels[task.override] : gt`Use estimate`}
-                                  label={gt`Override complexity`}
-                                  disabled={locked}
-                                  wrap="min-w-36"
-                                  options={[
-                                    ["", gt`Use estimate`],
-                                    ...(["low", "medium", "high", "unclear"] as const).map(
-                                      (level) => [level, levels[level]] as const,
-                                    ),
-                                  ]}
-                                  onChange={(value) => {
-                                    if (value === (task.override ?? "")) return;
-                                    void p.onOverride?.({
-                                      userGid: p.config.userGid,
-                                      workspaceGid: p.config.workspaceGid,
-                                      scanAt: success.finishedAt,
-                                      gid: task.gid,
-                                      modifiedAt: task.modifiedAt,
-                                      previous: task.override ?? null,
-                                      complexity: value === "" ? null : (value as AsanaComplexity),
-                                    });
-                                  }}
-                                />
-                              )}
+                              {success &&
+                                p.onOverride &&
+                                task.assessment &&
+                                task.assessment.complexity !== "high" && (
+                                  <OptionSelect
+                                    value={task.override ?? ""}
+                                    display={
+                                      task.override ? levels[task.override] : gt`Use estimate`
+                                    }
+                                    label={gt`Override complexity`}
+                                    disabled={locked}
+                                    wrap="min-w-36"
+                                    options={[
+                                      ["", gt`Use estimate`],
+                                      ...(["low", "medium", "high", "unclear"] as const).map(
+                                        (level) => [level, levels[level]] as const,
+                                      ),
+                                    ]}
+                                    onChange={(value) => {
+                                      if (value === (task.override ?? "")) return;
+                                      void p.onOverride?.({
+                                        userGid: p.config.userGid,
+                                        workspaceGid: p.config.workspaceGid,
+                                        scanAt: success.finishedAt,
+                                        gid: task.gid,
+                                        modifiedAt: task.modifiedAt,
+                                        previous: task.override ?? null,
+                                        complexity:
+                                          value === "" ? null : (value as AsanaComplexity),
+                                      });
+                                    }}
+                                  />
+                                )}
                             </div>
                           )}
                           <div className="flex flex-wrap items-center gap-3 pb-3 text-xs text-muted-foreground">
