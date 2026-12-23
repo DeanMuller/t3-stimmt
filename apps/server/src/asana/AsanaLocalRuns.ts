@@ -5,7 +5,7 @@ import {
   MessageId,
   ThreadId,
   isAsanaLocalActive,
-  type AsanaBatch,
+  type AsanaBatchReport,
   type AsanaBatchAction,
   type AsanaLocalAction,
   type AsanaLocalStart,
@@ -15,6 +15,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -26,7 +27,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { forkParked } from "../serverActivation.ts";
 import { AsanaAutoRun, type PreparedTask } from "./AsanaAutoRun.ts";
-import { makeBatches } from "./AsanaBatches.ts";
+import { approvalKey, makeBatches } from "./AsanaBatches.ts";
 import { localCheck, makeVerification } from "./AsanaLocalVerification.ts";
 import { AsanaService } from "./AsanaService.ts";
 import {
@@ -70,7 +71,9 @@ export class AsanaLocalRuns extends Context.Service<
     readonly changes: Stream.Stream<Runs, AsanaServiceError>;
     readonly start: (input: AsanaLocalStart) => Effect.Effect<void, AsanaServiceError>;
     readonly action: (input: AsanaLocalAction) => Effect.Effect<void, AsanaServiceError>;
-    readonly batches: Stream.Stream<readonly AsanaBatch[], AsanaServiceError>;
+    readonly batches: (
+      archiveOffset?: number,
+    ) => Stream.Stream<readonly AsanaBatchReport[], AsanaServiceError>;
     readonly batchAction: (input: AsanaBatchAction) => Effect.Effect<void, AsanaServiceError>;
   }
 >()("t3/asana/AsanaLocalRuns") {}
@@ -373,7 +376,18 @@ const make = Effect.gen(function* () {
     ).pipe(Stream.changes),
     changes: corruptError
       ? Stream.fail(corruptError)
-      : viewerStream(asana, state, (rows, viewer) => rows.filter((r) => matchesViewer(r, viewer))),
+      : Stream.zipLatestWith(
+          viewerStream(asana, state, (rows, viewer) =>
+            rows.filter((r) => matchesViewer(r, viewer)),
+          ),
+          batches.verifiedApprovals,
+          (runs, verified) =>
+            runs.map((r) =>
+              r.status === "approved" && verified.has(approvalKey(r, r.threadId, r.updatedAt))
+                ? { ...r, stagingVerified: true }
+                : r,
+            ),
+        ).pipe(Stream.changesWith((a, b) => Equal.equals(a, b))),
   });
 });
 

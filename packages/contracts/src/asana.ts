@@ -509,6 +509,7 @@ export const AsanaLocalRun = Schema.Struct({
       "cleanup",
     ]),
   ),
+  stagingVerified: Schema.optional(Schema.Boolean),
   check: Schema.optional(AsanaLocalCheck),
 });
 export type AsanaLocalRun = typeof AsanaLocalRun.Type;
@@ -568,6 +569,7 @@ export type AsanaSiteFailure = typeof AsanaSiteFailure.Type;
 
 export const AsanaBatchTask = Schema.Struct({
   ...taskArtifactFields,
+  gid: Schema.optional(Schema.String),
   approvedAt: Schema.optional(Schema.Number),
   revision: Schema.String,
   status: Schema.Literals([
@@ -627,6 +629,7 @@ export const AsanaDeployment = Schema.Struct({
 });
 export type AsanaDeployment = typeof AsanaDeployment.Type;
 
+export const ASANA_BATCH_HISTORY_LIMIT = 20;
 export const AsanaBatch = Schema.Struct({
   ...AsanaWorkspaceSelection.fields,
   id: TrimmedNonEmptyString,
@@ -637,6 +640,8 @@ export const AsanaBatch = Schema.Struct({
   baseSha: Schema.optional(Schema.String),
   treeSha: Schema.optional(Schema.String),
   startedAt: Schema.Number,
+  restoredAt: Schema.optional(Schema.Number),
+  evidenceExpired: Schema.optional(Schema.Boolean),
   finishedAt: Schema.optional(Schema.Number),
   status: Schema.Literals(["preparing", "building", "checking", "passed", "blocked", "stopped"]),
   problem: Schema.optional(
@@ -658,6 +663,13 @@ export const AsanaBatch = Schema.Struct({
   deployment: Schema.optional(AsanaDeployment),
 });
 export type AsanaBatch = typeof AsanaBatch.Type;
+
+export const AsanaBatchReport = Schema.Struct({
+  ...AsanaBatch.fields,
+  olderArchivedTasks: Schema.optional(NonNegativeInt),
+  superseded: Schema.optional(Schema.Boolean),
+});
+export type AsanaBatchReport = typeof AsanaBatchReport.Type;
 
 const ACTIVE_DEPLOY = new Set(["preparing", "pushing", "waiting", "checking", "opening"]);
 export const isAsanaBatchActive = (batch: AsanaBatch) =>

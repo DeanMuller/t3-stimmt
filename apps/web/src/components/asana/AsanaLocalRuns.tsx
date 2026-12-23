@@ -67,6 +67,7 @@ import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
 import {
   AsanaSiteOptions,
+  AutoRunError,
   AutoRunGroup,
   BriefField,
   hasAvailableModel,
@@ -347,9 +348,7 @@ function LaunchDialog(
             )}
           </div>
         ) : error ? (
-          <p role="alert" className="mt-2 text-sm text-destructive">
-            {error}
-          </p>
+          <AutoRunError message={error} onDismiss={() => setError(null)} />
         ) : null}
       </DialogPanel>
       <DialogFooter>
@@ -386,14 +385,14 @@ const RUN_BADGE = {
   stopped: "secondary",
 } as const;
 
-function RunBadge({ run }: { run: AsanaLocalRun }) {
+function RunBadge({ run, verified }: { run: AsanaLocalRun; verified: boolean }) {
   const gt = useGT();
   const labels = {
     preparing: gt`Preparing worktree`,
     running: gt`Running`,
     verifying: gt`Verifying locally`,
     review: gt`Ready for review`,
-    approved: gt`Approved for batch`,
+    approved: verified ? gt`Staging verified` : gt`Approved for batch`,
     failed: gt`Failed`,
     stopped: gt`Stopped`,
     blocked: gt`Check required`,
@@ -415,12 +414,16 @@ export function LocalRunHistory({
   const gt = useGT();
   const { navigate, project } = useAutoRun();
   const format = useClientSettings((s) => s.timestampFormat);
+  const verified = (r: AsanaLocalRun) =>
+    r.status === "approved" &&
+    (r.stagingVerified || verifiedApprovals.has(r.threadId + "\0" + r.updatedAt));
   const current = selected ? runs.find((run) => run.threadId === selected) : undefined;
   if (current)
     return (
       <RunDetail
         key={current.threadId}
         run={current}
+        verified={verified(current)}
         onCheck={onCheck ? () => onCheck(current) : undefined}
       />
     );
@@ -433,16 +436,12 @@ export function LocalRunHistory({
     if (isAsanaLocalActive(run)) active.push(run);
     else if (run.status === "review") review.push(run);
     else if (run.status === "failed" || run.status === "blocked") problems.push(run);
-    else if (
-      run.status === "approved" &&
-      !verifiedApprovals.has(`${run.threadId}\0${run.updatedAt}`)
-    )
-      approved.push(run);
+    else if (run.status === "approved" && !verified(run)) approved.push(run);
     else previous.push(run);
   }
   const groups = [
-    [gt`Check required`, problems, false],
-    [gt`Ready for review`, review, false],
+    [gt`Check required`, problems, false, "warning"],
+    [gt`Ready for review`, review, false, "success"],
     [gt`In progress`, active, false],
     [gt`Approved for batch`, approved, true],
     [gt`Previous runs`, previous, true],
@@ -455,8 +454,14 @@ export function LocalRunHistory({
         </h3>
         <p className="text-xs text-muted-foreground">{gt`${{ count: active.length }} of ${{ limit: ASANA_LOCAL_LIMIT }} slots in use`}</p>
       </div>
-      {groups.map(([label, items, collapsed]) => (
-        <AutoRunGroup key={label} label={label} count={items.length} collapsed={collapsed}>
+      {groups.map(([label, items, collapsed, color]) => (
+        <AutoRunGroup
+          color={color ?? "secondary"}
+          key={label}
+          label={label}
+          count={items.length}
+          collapsed={collapsed}
+        >
           <div className="divide-y overflow-hidden rounded-xl border bg-card">
             {items.map((run) => (
               <button
@@ -496,7 +501,7 @@ export function LocalRunHistory({
                       {gt`Changed files`} · {run.fileCount}
                     </span>
                   ) : (
-                    <RunBadge run={run} />
+                    <RunBadge run={run} verified={verified(run)} />
                   )}
                 </span>
                 <ChevronRightIcon className="col-start-3 row-start-1 row-end-3 size-4 shrink-0 text-muted-foreground" />
@@ -718,7 +723,15 @@ export function RunEvidence({ run, removed = true }: { removed?: boolean; run: E
   );
 }
 
-function RunDetail({ run, onCheck }: { run: AsanaLocalRun; onCheck?: (() => void) | undefined }) {
+function RunDetail({
+  run,
+  onCheck,
+  verified,
+}: {
+  run: AsanaLocalRun;
+  verified: boolean;
+  onCheck?: (() => void) | undefined;
+}) {
   const gt = useGT();
   const { environmentId, navigate } = useAutoRun();
   const { problems: shared } = useAutoRunLabels();
@@ -795,7 +808,7 @@ function RunDetail({ run, onCheck }: { run: AsanaLocalRun; onCheck?: (() => void
         </div>
         <div className="space-y-4 p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <RunBadge run={run} />
+            <RunBadge run={run} verified={verified} />
             {run.runId && (
               <InlineButton
                 render={
@@ -890,11 +903,7 @@ function RunDetail({ run, onCheck }: { run: AsanaLocalRun; onCheck?: (() => void
               <T>Approval records this version locally. Nothing is merged or deployed.</T>
             </p>
           ) : null}
-          {error && (
-            <p role="alert" className="text-destructive">
-              {error}
-            </p>
-          )}
+          {error && <AutoRunError message={error} onDismiss={() => setError(null)} />}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 p-4 empty:hidden">
           {allowed && run.status === "running" && (
@@ -957,7 +966,7 @@ function RunDetail({ run, onCheck }: { run: AsanaLocalRun; onCheck?: (() => void
                   <T>Undo approval</T>
                 </Button>
               )}
-              {run.site && (
+              {run.site && !verified && (
                 <Button
                   disabled={busy}
                   onClick={() => navigate({ tab: "batches", taskId: run.threadId })}

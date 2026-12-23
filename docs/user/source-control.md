@@ -141,7 +141,7 @@ Set **Staging branch** in **Configure** before starting new tasks. The default i
 
 T3 applies the verified changes to a temporary worktree. Conflicts stop the batch before site setup. Otherwise T3 builds one site and repeats each task’s checks on it. Open the report to see progress, conflicting files, warnings, failures and screenshots. **Stop batch** cancels the check and keeps the original task worktrees.
 
-In a failed report, choose **Exclude from selection** to leave that task out of the next local test. You can select it again in **Batches**. Excluding a task keeps its changes and approval. After editing a task, verify it again and renew its approval. T3 keeps the latest 20 reports and retains older reports while they contain archived tasks. These checks do not update staging, push branches, deploy, open pull requests or post to Asana.
+In a failed report, choose **Exclude from selection** to leave that task out of the next local test. You can select it again in **Batches**. Excluding a task keeps its changes and approval. After editing a task, verify it again and renew its approval. T3 keeps the latest 20 working reports for your Asana account and workspace. Fully archived reports have a separate history. These checks do not update staging, push branches, deploy, open pull requests or post to Asana.
 
 ### Choose a local check
 
@@ -185,9 +185,11 @@ After every staging check passes, choose **Review delivery** or open the verifie
 
 For each task, choose **Review pull request**, check the repository and branch, then confirm **Open PR to master**. T3 checks staging again and publishes only that task’s patch on a new branch based on `master`. Keep your local Git history current. If a branch already exists, T3 will only reuse the exact commit it previously prepared for this operation. The original task worktree keeps its local changes. T3 leaves the pull request open for review and never merges it.
 
-To clear a task from **Delivery**, expand it and choose **Archive**. You can do this before or after opening a pull request. The task also leaves **Needs attention** in Overview. Archiving leaves the Asana task, pull request and worktree unchanged.
+To clear a task from **Delivery**, choose **Archive** on its row. Choose **Undo** to reverse it immediately. You can do this before or after opening a pull request. The task also leaves **Needs attention** in Overview. Archiving leaves the Asana task, pull request and worktree unchanged.
 
-To bring it back, open **Delivery → Archived** and choose **Restore**. If every visible task in its batch already has a pull request, look under **All PRs created**. The archive is shared across devices connected to the same T3 environment and Asana workspace.
+Open **Delivery → Archived** to follow a saved Asana or pull request link. Choose **Restore** to bring a task back. Select **View task** in the confirmation to jump to it. Restoring a task gives its report a fresh place in the working history. If every visible task in its batch already has a pull request, look under **All PRs created**. The archive is shared across devices connected to the same T3 environment and Asana workspace.
+
+T3 keeps screenshots for up to 20 fully archived reports. Archiving an expired report again leaves those screenshots intact. Archived tasks remain available after their reports leave either history. Choose **Show older deliveries** to load earlier records. If the original run or verification has expired, you can still follow saved Asana and pull request links. Run the task and verify it again before opening a new pull request.
 
 ## Troubleshooting
 

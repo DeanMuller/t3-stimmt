@@ -3,6 +3,7 @@ import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   ASANA_BATCH_LIMIT,
+  ASANA_BATCH_HISTORY_LIMIT,
   asanaStagingTarget,
   isAsanaBatchActive,
   sameStagingTarget,
@@ -19,6 +20,9 @@ import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   ChevronRightIcon,
+  ArrowUpRightIcon,
+  CircleCheckIcon,
+  XIcon,
   CloudUploadIcon,
   DownloadIcon,
   GitBranchIcon,
@@ -26,13 +30,14 @@ import {
   PlayIcon,
   SquareIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useClientSettings } from "~/hooks/useSettings";
 import { asanaEnvironment } from "~/state/asana";
+import { useEnvironmentQuery, type EnvironmentQueryView } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatShortTimestamp } from "~/timestampFormat";
+import { formatShortTimestamp, formatDateTimeTimestamp } from "~/timestampFormat";
 import { downloadMedia } from "../media/mediaContent";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Badge } from "../ui/badge";
@@ -55,6 +60,8 @@ import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Capture, LocalRunHistory, RunEvidence, RunFiles } from "./AsanaLocalRuns";
 import {
   AsanaTaskLink,
+  RetryAlert,
+  AutoRunError,
   AutoRunGroup,
   CopyTextButton,
   taskTitle,
@@ -72,6 +79,8 @@ type DraftProps = {
   onEdit: (key: string, edits: DraftEdits) => void;
 };
 type ActivityProps = DraftProps & {
+  olderArchivedTasks: number;
+  onEmptyDelivery: () => void;
   picked: Record<string, readonly string[]>;
   setPicked: (next: Record<string, readonly string[]>) => void;
   view: AsanaView;
@@ -152,6 +161,68 @@ function PublishConfirmation(p: {
   );
 }
 
+function PullRequestLink({ stage, number }: { stage: AsanaDeployment; number: number }) {
+  return (
+    <InlineButton
+      render={
+        <a
+          href={`https://github.com/${stage.target.repository}/pull/${number}`}
+          target="_blank"
+          rel="noopener noreferrer"
+        />
+      }
+    >
+      <T>PR</T> {"#"}
+      {number}
+      <ArrowUpRightIcon className="size-3" />
+    </InlineButton>
+  );
+}
+
+type ArchiveChange = { batchId: string; threadId: string; action: "archive" | "restore" };
+
+function OlderArchive({
+  rows,
+  page,
+  offset,
+  setOffset,
+}: {
+  rows: (b: AsanaBatch, t: AsanaBatchTask) => ReactNode;
+  page: EnvironmentQueryView<readonly AsanaBatch[]>;
+  offset: number | null;
+  setOffset: (value: number | null) => void;
+}) {
+  if (offset === null)
+    return (
+      <InlineButton onClick={() => setOffset(0)}>
+        <T>Show older deliveries</T>
+      </InlineButton>
+    );
+  if (page.error) return <RetryAlert error={page.error} onRetry={page.refresh} />;
+  const size = ASANA_BATCH_HISTORY_LIMIT;
+  return (
+    <div className="space-y-2">
+      <div className="flex gap-3">
+        <InlineButton onClick={() => setOffset(offset === 0 ? null : offset - size)}>
+          {offset === 0 ? <T>Show less</T> : <T>Previous</T>}
+        </InlineButton>
+        {page.data && page.data.length > size && (
+          <InlineButton onClick={() => setOffset(offset + size)}>
+            <T>Next</T>
+          </InlineButton>
+        )}
+      </div>
+      {!page.data ? (
+        <T>Loading…</T>
+      ) : page.data.length > 0 ? (
+        <div className="divide-y rounded-xl border bg-card px-3">
+          {page.data.slice(0, size).flatMap((b) => b.tasks.map((t) => rows(b, t)))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function AsanaLocalActivity(p: ActivityProps) {
   const gt = useGT();
   const { environmentId, userGid, workspaceGid, navigate, project } = useAutoRun();
@@ -169,11 +240,20 @@ export function AsanaLocalActivity(p: ActivityProps) {
   const canArchive = useAtomValue(
     asanaEnvironment.batchAction.permissionAtom(environmentId, { action: "archive" }),
   );
+  const canRestore = useAtomValue(
+    asanaEnvironment.batchAction.permissionAtom(environmentId, { action: "restore" }),
+  );
+  const format = useClientSettings((s) => s.timestampFormat);
+  const [notice, setNotice] = useState<ArchiveChange | null>(null);
   const canDeploy = useAtomValue(
     asanaEnvironment.batchAction.permissionAtom(environmentId, { action: "deploy" }),
   );
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ batchId?: string; message: string } | null>(null);
+  const [error, setError] = useState<{
+    batchId?: string;
+    message: string;
+    change?: ArchiveChange;
+  } | null>(null);
   const [all, setAll] = useState(false);
 
   const active: AsanaBatch[] = [];
@@ -190,7 +270,12 @@ export function AsanaLocalActivity(p: ActivityProps) {
   }
   const groups = new Map<string, AsanaLocalRun[]>();
   for (const r of p.runs) {
-    if (r.status !== "approved" || verifiedApprovals.has(`${r.threadId}\0${r.updatedAt}`)) continue;
+    if (
+      r.status !== "approved" ||
+      r.stagingVerified ||
+      verifiedApprovals.has(`${r.threadId}\0${r.updatedAt}`)
+    )
+      continue;
     const key = `${r.projectId}\0${r.stagingBranch ?? "staging"}\0${r.site?.kind ?? ""}`;
     const list = groups.get(key) ?? [];
     list.push(r);
@@ -215,16 +300,23 @@ export function AsanaLocalActivity(p: ActivityProps) {
           b.tasks.length === sub.threadIds.length &&
           b.tasks.every((t) => sub.threadIds.includes(t.threadId)),
       )
-    : visible.find(
-        (b) => b.id === view.id && (!delivery || b.tasks.some((t) => t.archivedAt === undefined)),
-      );
+    : visible.find((b) => b.id === view.id);
+  const older = selected || !delivery ? 0 : p.olderArchivedTasks;
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [offset, setOffset] = useState<number | null>(null);
+  const page = useEnvironmentQuery(
+    archiveOpen && older > 0 && offset !== null
+      ? asanaEnvironment.batches({ environmentId, input: { archiveOffset: offset } })
+      : null,
+  );
   const ordered = visible.toSorted(
     (a, b) => Number(isAsanaBatchActive(b)) - Number(isAsanaBatchActive(a)),
   );
   const count = Math.max(5, active.length);
 
-  const send = async (input: AsanaBatchAction) => {
+  const send = async (input: AsanaBatchAction, undo = false) => {
     setError(null);
+    setNotice(null);
     setBusy(true);
     const result = await command({ environmentId, input });
     setBusy(false);
@@ -239,11 +331,25 @@ export function AsanaLocalActivity(p: ActivityProps) {
         },
       });
     }
-    if (result._tag === "Failure")
+    if (input.action === "restore" || input.action === "archive") {
+      const change = { batchId: input.id, threadId: input.threadId, action: input.action };
+      if (result._tag === "Failure")
+        setError({
+          ...(undo ? {} : { change }),
+          message: asanaErrorMessage(squashAtomCommandFailure(result)) ?? gt`The request failed.`,
+        });
+      else {
+        setNotice(change);
+        if (
+          input.action === "archive" &&
+          selected?.id === input.id &&
+          selected.tasks.every((t) => t.archivedAt !== undefined || t.threadId === input.threadId)
+        )
+          p.onEmptyDelivery();
+      }
+    } else if (result._tag === "Failure")
       setError({
-        ...("id" in input && input.action !== "restore" && input.action !== "archive"
-          ? { batchId: input.id }
-          : {}),
+        ...("id" in input ? { batchId: input.id } : {}),
         message: asanaErrorMessage(squashAtomCommandFailure(result)) ?? gt`The request failed.`,
       });
   };
@@ -255,12 +361,8 @@ export function AsanaLocalActivity(p: ActivityProps) {
       tasks: items.map(({ threadId, updatedAt }) => ({ threadId, updatedAt })),
     });
   const pending = busy || p.unavailable;
-  const problem =
-    error && !error.batchId ? (
-      <p role="alert" className="text-sm text-destructive">
-        {error.message}
-      </p>
-    ) : null;
+  const dismissError = () => setError(null);
+  const problem = error && <AutoRunError message={error.message} onDismiss={dismissError} />;
 
   if (view.tab === "local")
     return (
@@ -314,55 +416,170 @@ export function AsanaLocalActivity(p: ActivityProps) {
     batch: AsanaBatch,
     task: AsanaBatchTask,
     action: "archive" | "restore",
+    undo = false,
   ) => {
     if (!batch.deployment) return;
-    void send({
-      action,
-      userGid,
-      workspaceGid,
-      id: batch.id,
-      threadId: task.threadId,
-      version: batch.deployment.version,
-    });
+    void send(
+      {
+        action,
+        userGid,
+        workspaceGid,
+        id: batch.id,
+        threadId: task.threadId,
+        version: batch.deployment.version,
+      },
+      undo,
+    );
   };
-  const archive = archived.length > 0 && (
-    <AutoRunGroup label={gt`Archived`} count={archived.length} collapsed>
-      <div className="divide-y rounded-xl border bg-card px-3">
-        {archived
-          .toSorted((a, b) => b.task.archivedAt! - a.task.archivedAt!)
-          .map(({ batch, task }) => (
-            <div className="flex items-center gap-3 py-3" key={`${batch.id}:${task.threadId}`}>
-              <ArchiveIcon className="size-4 shrink-0 text-muted-foreground" />
-              <div className="min-w-0 flex-1">
-                <div className="wrap-anywhere text-sm font-medium">{taskTitle(task)}</div>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <code>{task.key}</code>
-                  {project(batch.projectId)}
-                  {task.prNumber && (
-                    <span>
-                      <T>PR</T> {"#"}
-                      {task.prNumber}
-                    </span>
-                  )}
-                </div>
-              </div>
-              {canArchive && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={pending || isAsanaBatchActive(batch)}
-                  onClick={() => changeArchive(batch, task, "restore")}
-                >
-                  <ArchiveRestoreIcon />
-                  <T>Restore</T>
-                </Button>
+  const archiveOnly = delivery && selected?.tasks.every((t) => t.archivedAt !== undefined);
+  const featured = builder ? undefined : queue[0];
+  const rendered = archiveOnly ? undefined : (selected ?? featured);
+  const change = error?.change;
+  const matchesChange = (batch: AsanaBatch, task: AsanaBatchTask) =>
+    batch.id === change?.batchId && task.threadId === change.threadId;
+  const inlineArchive =
+    change?.action === "archive" &&
+    canArchive &&
+    rendered?.tasks.some((t) => t.archivedAt === undefined && matchesChange(rendered, t));
+  const inlineRestore =
+    change?.action === "restore" &&
+    canRestore &&
+    (archiveOpen || archiveOnly) &&
+    (archived.some(({ batch, task }) => matchesChange(batch, task)) ||
+      (!page.error &&
+        page.data
+          ?.slice(0, ASANA_BATCH_HISTORY_LIMIT)
+          .some((b) => b.tasks.some((t) => matchesChange(b, t)))));
+  const inlineError =
+    inlineArchive ||
+    inlineRestore ||
+    (error?.batchId !== undefined && error.batchId === rendered?.id);
+  const noticeBatch = notice && visible.find((b) => b.id === notice.batchId);
+  const noticeTask = noticeBatch?.tasks.find((t) => t.threadId === notice?.threadId);
+  const restored = notice?.action === "restore";
+  const destination =
+    noticeBatch && history.includes(noticeBatch)
+      ? gt`All PRs created`
+      : noticeBatch === featured
+        ? gt`Delivery`
+        : gt`Other batches`;
+  const feedback = noticeBatch &&
+    noticeTask &&
+    (!selected || selected === noticeBatch) &&
+    restored === (noticeTask.archivedAt === undefined) && (
+      <div
+        role="status"
+        className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs shadow-sm"
+      >
+        <CircleCheckIcon className="size-4 text-success" />
+        <span className="min-w-24 flex-1">
+          {restored
+            ? gt`${{ key: noticeTask.key }} restored to ${{ destination }}`
+            : gt`${{ key: noticeTask.key }} archived`}
+        </span>
+        {restored ? (
+          <InlineButton
+            onClick={() => {
+              setNotice(null);
+              navigate({ tab: "delivery", id: noticeBatch.id, taskId: noticeTask.threadId });
+            }}
+          >
+            <T>View task</T>
+          </InlineButton>
+        ) : (
+          canRestore && (
+            <InlineButton
+              disabled={pending || isAsanaBatchActive(noticeBatch)}
+              onClick={() => changeArchive(noticeBatch, noticeTask, "restore", true)}
+            >
+              <T>Undo</T>
+            </InlineButton>
+          )
+        )}
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={gt`Dismiss`}
+          onClick={() => setNotice(null)}
+        >
+          <XIcon />
+        </Button>
+      </div>
+    );
+  const archiveRow = (batch: AsanaBatch, task: AsanaBatchTask) => {
+    const failed = error?.change?.action === "restore" && matchesChange(batch, task);
+    const disabled = pending || isAsanaBatchActive(batch);
+    const gid = task.gid ?? p.runs.find((run) => run.threadId === task.threadId)?.gid;
+    const restore = () => changeArchive(batch, task, "restore");
+    return (
+      <div key={batch.id + ":" + task.threadId} className="space-y-2 py-3">
+        <div className="flex items-center gap-3">
+          <ArchiveIcon className="hidden size-4 shrink-0 text-muted-foreground @xl:block" />
+          <div className="min-w-0 flex-1">
+            <div className="wrap-anywhere text-sm font-medium">{taskTitle(task)}</div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <code>{task.key}</code>
+              <span className="max-w-full truncate">{project(batch.projectId)}</span>
+              <code className="max-w-full truncate">{batch.stagingBranch}</code>
+              {task.archivedAt !== undefined && (
+                <span>
+                  {formatDateTimeTimestamp(new Date(task.archivedAt).toISOString(), format)}
+                </span>
+              )}
+              {gid && task.projectGid && (
+                <AsanaTaskLink projectGid={task.projectGid} gid={gid} withIcon />
+              )}
+              {task.prNumber && batch.deployment && (
+                <PullRequestLink stage={batch.deployment} number={task.prNumber} />
               )}
             </div>
-          ))}
+          </div>
+          {canRestore && (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={gt`Restore ${{ task: task.key }}`}
+              disabled={disabled}
+              onClick={restore}
+            >
+              <ArchiveRestoreIcon />
+              <T>Restore</T>
+            </Button>
+          )}
+        </div>
+        {failed && canRestore && (
+          <AutoRunError
+            onDismiss={dismissError}
+            message={error.message}
+            retry={restore}
+            disabled={disabled}
+          />
+        )}
+      </div>
+    );
+  };
+  const archive = archived.length > 0 && (
+    <AutoRunGroup
+      label={gt`Archived`}
+      count={archived.length + older}
+      collapsed={!archiveOnly}
+      onOpenChange={(open) => {
+        setArchiveOpen(open);
+        if (!open) setOffset(null);
+      }}
+    >
+      <div className="space-y-3">
+        <div className="divide-y rounded-xl border bg-card px-3">
+          {archived
+            .toSorted((a, b) => b.task.archivedAt! - a.task.archivedAt!)
+            .map(({ batch, task }) => archiveRow(batch, task))}
+        </div>
+        {older > 0 && (
+          <OlderArchive rows={archiveRow} page={page} offset={offset} setOffset={setOffset} />
+        )}
       </div>
     </AutoRunGroup>
   );
-  const featured = builder ? undefined : queue[0];
   const remaining = featured ? queue.slice(1) : queue;
   const report = (selected: AsanaBatch) => {
     const selectedThreads = new Set(selected.tasks.map((t) => t.threadId));
@@ -371,7 +588,7 @@ export function AsanaLocalActivity(p: ActivityProps) {
     );
     return (
       <BatchReport
-        key={selected.id}
+        key={selected.id + ":" + (view.taskId ?? "")}
         title={project(selected.projectId)}
         batch={selected}
         target={asanaStagingTarget(p.config, selected)}
@@ -384,12 +601,17 @@ export function AsanaLocalActivity(p: ActivityProps) {
           pending ||
           active.some((row) => row.projectId === selected.projectId && row.id !== selected.id)
         }
+        archiveError={
+          error?.change?.action === "archive" && error.change.batchId === selected.id
+            ? { threadId: error.change.threadId, message: error.message }
+            : null
+        }
+        archiveDisabled={pending || isAsanaBatchActive(selected)}
         onArchive={
-          delivery && canArchive && !pending && !isAsanaBatchActive(selected)
-            ? (task) => changeArchive(selected, task, "archive")
-            : undefined
+          delivery && canArchive ? (task) => changeArchive(selected, task, "archive") : undefined
         }
         onDeliver={canDeploy ? (input) => void send(input) : undefined}
+        onDismissError={dismissError}
         error={error?.batchId === selected.id ? error.message : null}
         onExclude={
           group && canTest && !pending && !selected.deployment
@@ -425,8 +647,13 @@ export function AsanaLocalActivity(p: ActivityProps) {
           <ChevronRightIcon className="size-4 rotate-180" />
           {heading}
         </InlineButton>
-        {problem}
-        {report(selected)}
+        {!inlineError && problem}
+        {feedback}
+        {archiveOnly ? (
+          <h3 className="text-xl font-semibold tracking-tight">{project(selected.projectId)}</h3>
+        ) : (
+          report(selected)
+        )}
         {archive}
       </section>
     );
@@ -459,8 +686,15 @@ export function AsanaLocalActivity(p: ActivityProps) {
           </p>
         )}
       </div>
+      {feedback}
+      {!inlineError && problem}
+      {!builder && visible.length > 0 && !featured && (
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <CircleCheckIcon className="size-4 text-success" />
+          {staging ? gt`No staging deployments pending` : gt`No pull requests pending`}
+        </p>
+      )}
       {featured && report(featured)}
-      {problem}
       {builder && current && (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -541,14 +775,18 @@ export function AsanaLocalActivity(p: ActivityProps) {
           {rows(remaining.slice(0, all ? undefined : count))}
         </section>
       )}
-      <AutoRunGroup
-        label={staging ? gt`Verified on staging` : gt`All PRs created`}
-        count={history.length}
-        collapsed={!staging || history.length > 5}
-      >
-        {rows(history)}
-      </AutoRunGroup>
-      {archive}
+      {(history.length > 0 || archive) && (
+        <div className="[&>section]:mb-5">
+          <AutoRunGroup
+            label={staging ? gt`Verified on staging` : gt`All PRs created`}
+            count={history.length}
+            collapsed={!staging || history.length > 5}
+          >
+            {rows(history)}
+          </AutoRunGroup>
+          {archive}
+        </div>
+      )}
     </section>
   );
 }
@@ -662,9 +900,14 @@ function useReportMeta(batch: AsanaBatch) {
     blocked: batch.tasks.some((t) => t.conflicts.length > 0) ? gt`Conflicts` : gt`Check required`,
     stopped: gt`Stopped`,
   };
+  const expired =
+    batch.evidenceExpired && batch.tasks.some((t) => t.archivedAt === undefined && !t.prNumber);
   const variant = active
     ? "info"
-    : stage?.status === "blocked" || stage?.status === "stopped" || batch.status === "blocked"
+    : expired ||
+        stage?.status === "blocked" ||
+        stage?.status === "stopped" ||
+        batch.status === "blocked"
       ? "warning"
       : batch.status === "passed"
         ? "success"
@@ -684,7 +927,11 @@ function useReportMeta(batch: AsanaBatch) {
     when: formatShortTimestamp(new Date(batch.startedAt).toISOString(), format),
     badge: (
       <Badge variant={variant}>
-        {stage ? deploymentLabels[stage.status] : labels[batch.status]}
+        {expired
+          ? gt`Check required`
+          : stage
+            ? deploymentLabels[stage.status]
+            : labels[batch.status]}
       </Badge>
     ),
     tasks: {
@@ -735,7 +982,13 @@ function ReportRow({ batch, title, open }: { batch: AsanaBatch; title: string; o
           </div>
         </div>
         {stage?.verifiedAt ? (
-          <span className="text-xs text-muted-foreground">{gt`${{ open: batch.tasks.filter((t) => t.prNumber).length }} of ${{ total: batch.tasks.length }} PRs created`}</span>
+          batch.tasks.every((t) => t.archivedAt !== undefined) ? (
+            <Badge variant="secondary">
+              <T>Archived</T>
+            </Badge>
+          ) : (
+            <span className="text-xs text-muted-foreground">{gt`${{ open: batch.tasks.filter((t) => t.prNumber).length }} of ${{ total: batch.tasks.length }} PRs created`}</span>
+          )
         ) : batch.status === "checking" || stage?.status === "checking" ? (
           <span className="text-xs text-muted-foreground">
             {done}/{batch.tasks.length}
@@ -753,9 +1006,12 @@ function BatchReport(
   p: DraftProps & {
     batch: AsanaBatch;
     target: AsanaStaging | undefined;
+    archiveError: { threadId: string; message: string } | null;
+    archiveDisabled: boolean;
     onArchive: ((task: AsanaBatchTask) => void) | undefined;
     onDeliver: ((input: AsanaBatchAction) => void) | undefined;
     error: string | null;
+    onDismissError: () => void;
     title: string;
     disabled: boolean;
     onStop: (() => void) | undefined;
@@ -773,17 +1029,20 @@ function BatchReport(
     useReportMeta(batch);
   const runsByThread = new Map(p.runs.map((r) => [r.threadId, r]));
   const stale =
-    batch.mode === "test" &&
-    batch.status === "passed" &&
-    batch.tasks.some((t) => {
-      const r = runsByThread.get(t.threadId);
-      return (
-        !r ||
-        r.status !== "approved" ||
-        r.updatedAt !== t.approvedAt ||
-        r.evidence?.revision !== t.revision
-      );
-    });
+    batch.evidenceExpired ||
+    (batch.mode === "test" &&
+      batch.status === "passed" &&
+      batch.tasks.some((t) => {
+        const r = runsByThread.get(t.threadId);
+        return (
+          !r ||
+          r.status !== "approved" ||
+          r.updatedAt !== t.approvedAt ||
+          r.evidence?.revision !== t.revision
+        );
+      }));
+  const expired =
+    batch.evidenceExpired || (stale && batch.tasks.some((t) => !runsByThread.has(t.threadId)));
   const action =
     target && p.onDeliver && !stale
       ? {
@@ -800,6 +1059,7 @@ function BatchReport(
       <DeploymentPanel
         batch={batch}
         target={target}
+        expired={expired}
         disabled={p.disabled || stale}
         onDeploy={
           action && p.onDeliver ? (kind) => p.onDeliver?.({ ...action, action: kind }) : undefined
@@ -807,6 +1067,7 @@ function BatchReport(
       />
     );
   const shownTasks = delivery ? batch.tasks.filter((t) => t.archivedAt === undefined) : batch.tasks;
+  const pendingPRs = shownTasks.some((t) => !t.prNumber);
   const focus =
     shownTasks.find((t) => t.threadId === view.taskId) ??
     shownTasks.find(
@@ -824,7 +1085,13 @@ function BatchReport(
               {view.tab === "batches" && <> · {heading}</>}
             </h3>
             <div className="mt-1 break-all text-xs text-muted-foreground">
-              {view.tab === "staging" && !stage && target ? (
+              {delivery ? (
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <GitBranchIcon className="size-3.5" />
+                  <code>{batch.stagingBranch}</code> ·{" "}
+                  {gt`${{ open: shownTasks.filter((t) => t.prNumber).length }} of ${{ total: shownTasks.length }} PRs created`}
+                </span>
+              ) : view.tab === "staging" && !stage && target ? (
                 <span className="flex items-center gap-1.5">
                   <CloudUploadIcon className="size-3.5" />
                   {target.origin}
@@ -840,6 +1107,14 @@ function BatchReport(
               )}
             </div>
           </div>
+          {delivery &&
+            (stale && pendingPRs ? (
+              <Badge variant="warning">
+                <T>Check required</T>
+              </Badge>
+            ) : (
+              badge
+            ))}
           {active && p.onStop && (
             <Button size="sm" variant="destructive" disabled={p.disabled} onClick={p.onStop}>
               <SquareIcon />
@@ -852,7 +1127,11 @@ function BatchReport(
           )}
           {stage?.verifiedAt && !delivery ? (
             <Button size="sm" onClick={() => navigate({ tab: "delivery", id: batch.id })}>
-              <T>Review delivery</T>
+              {batch.tasks.every((t) => t.archivedAt !== undefined) ? (
+                <T>View archived tasks</T>
+              ) : (
+                <T>Review delivery</T>
+              )}
               <ChevronRightIcon />
             </Button>
           ) : batch.mode === "test" &&
@@ -869,12 +1148,7 @@ function BatchReport(
             </Button>
           ) : null}
         </div>
-        {delivery ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {badge}
-            {gt`${{ open: shownTasks.filter((t) => t.prNumber).length }} of ${{ total: shownTasks.length }} PRs created`}
-          </div>
-        ) : !stage && view.tab !== "staging" ? (
+        {!delivery && !stage && view.tab !== "staging" ? (
           <div className="flex flex-wrap items-center gap-2">
             {badge}
             <span className="text-xs text-muted-foreground">
@@ -882,28 +1156,30 @@ function BatchReport(
             </span>
           </div>
         ) : null}
-        {p.error && (
-          <p role="alert" className="text-destructive">
-            {p.error}
-          </p>
-        )}
-        {stale && !active && (
+        {p.error && <AutoRunError message={p.error} onDismiss={p.onDismissError} />}
+        {stale && !active && (!delivery || pendingPRs) && (
           <p role="status" className="text-xs text-warning-foreground">
-            {problems.changed}
+            {expired ? (
+              <T>Verification expired. Run the task again before opening a pull request.</T>
+            ) : (
+              problems.changed
+            )}
           </p>
         )}
         {delivery &&
           !active &&
           !stale &&
           stage &&
-          shownTasks.some((t) => !t.prNumber) &&
+          pendingPRs &&
           (!target || !sameStagingTarget(target, stage.target)) && (
             <p role="status" className="text-xs text-warning-foreground">
               <T>Check the staging settings and task approvals before continuing.</T>
             </p>
           )}
         {stage && deployment}
-        {(stale ||
+        {((stale &&
+          !batch.evidenceExpired &&
+          batch.tasks.every((t) => runsByThread.has(t.threadId))) ||
           stage?.problem === "moved" ||
           stage?.problem === "changed" ||
           (batch.mode === "check" && !active && batch.status === "passed")) && (
@@ -948,6 +1224,11 @@ function BatchReport(
       </div>
       {shownTasks.map((task) => {
         const run = runsByThread.get(task.threadId);
+        const gid = task.gid ?? run?.gid;
+        const expiredLink = batch.evidenceExpired && gid && task.projectGid && (
+          <AsanaTaskLink projectGid={task.projectGid} gid={gid} withIcon />
+        );
+        const recheck = delivery && !task.prNumber && stale && (batch.evidenceExpired || !run);
         const draftKey = `${batch.id}\0${stage?.commit ?? ""}\0${task.threadId}`;
         const failed = Boolean(
           task.stagingFailure ||
@@ -955,69 +1236,124 @@ function BatchReport(
           task.conflicts.length ||
           task.status === "changed",
         );
+        const status =
+          (batch.evidenceExpired || (delivery && stale)) && !task.prNumber ? (
+            <Badge variant="warning">
+              <T>Check required</T>
+            </Badge>
+          ) : stage?.verifiedAt && stage.task === task.threadId && stage.status === "opening" ? (
+            <Badge variant="info">{deploymentLabels.opening}</Badge>
+          ) : task.prNumber ? (
+            <Badge variant="success">
+              <T>PR</T> {"#"}
+              {task.prNumber}
+            </Badge>
+          ) : delivery &&
+            stage?.status === "verified" &&
+            task.stagingEvidence?.revision === stage.commit &&
+            action &&
+            sameStagingTarget(action.target, stage.target) ? (
+            <Badge variant="info">
+              <T>Ready for PR</T>
+            </Badge>
+          ) : stage && task.stagingFailure ? (
+            <Badge variant="warning">
+              <T>Staging</T> · {tasks.failed}
+            </Badge>
+          ) : stage && !task.stagingEvidence ? (
+            <Badge variant="secondary">
+              {stage.status === "checking" && stage.task === task.threadId
+                ? deploymentLabels.checking
+                : active
+                  ? tasks.pending
+                  : `${gt`Local batch`} · ${tasks.passed}`}
+            </Badge>
+          ) : batch.mode === "test" ? (
+            <Badge
+              variant={
+                task.status === "passed"
+                  ? "success"
+                  : ["failed", "conflict", "changed"].includes(task.status)
+                    ? "warning"
+                    : "secondary"
+              }
+            >
+              {tasks[task.status]}
+            </Badge>
+          ) : null;
         return (
           <Collapsible
             key={task.threadId}
             defaultOpen={
-              (task === focus && (delivery || Boolean(view.id) || Boolean(view.submitted))) ||
+              (task === focus && (Boolean(view.id) || Boolean(view.submitted))) ||
               (!view.taskId && failed)
             }
           >
-            <CollapsibleTrigger className="group w-full p-4 text-start">
-              <div className="flex items-center gap-3">
+            <div
+              className={
+                delivery ? "flex items-center gap-2 px-3 py-3 @xl:px-4" : "flex items-center"
+              }
+            >
+              <div className="min-w-0 flex-1">
+                <CollapsibleTrigger
+                  className={
+                    delivery
+                      ? "group flex w-full items-center gap-2 text-start"
+                      : "group flex w-full items-center gap-3 p-4 text-start"
+                  }
+                >
+                  {delivery && (
+                    <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground group-data-panel-open:rotate-90" />
+                  )}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <h4 className="wrap-anywhere font-medium">{taskTitle(task)}</h4>
+                    {!delivery && (
+                      <code className="block truncate text-xs text-muted-foreground group-data-panel-open:whitespace-normal group-data-panel-open:break-all">
+                        {task.key} · {task.branch}
+                      </code>
+                    )}
+                  </div>
+                  {!delivery && (
+                    <>
+                      {status}
+                      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground group-data-panel-open:rotate-90" />
+                    </>
+                  )}
+                </CollapsibleTrigger>
                 {delivery && (
-                  <PullRequestGlyph.pullRequest className="size-4 shrink-0 text-muted-foreground" />
+                  <div className="ms-6 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    <code className="text-muted-foreground">{task.key}</code>
+                    {stage && task.prNumber ? (
+                      <PullRequestLink stage={stage} number={task.prNumber} />
+                    ) : (
+                      status
+                    )}
+                  </div>
                 )}
-                <div className="min-w-0 flex-1 space-y-1">
-                  <h4 className="wrap-anywhere font-medium">{taskTitle(task)}</h4>
-                  <code className="block truncate text-xs text-muted-foreground group-data-panel-open:whitespace-normal group-data-panel-open:break-all">
-                    {task.key} · {task.branch}
-                  </code>
-                </div>
-                {stage?.verifiedAt && stage.task === task.threadId && stage.status === "opening" ? (
-                  <Badge variant="info">{deploymentLabels.opening}</Badge>
-                ) : task.prNumber ? (
-                  <Badge variant="success">
-                    <T>PR</T> {"#"}
-                    {task.prNumber}
-                  </Badge>
-                ) : delivery &&
-                  stage?.status === "verified" &&
-                  task.stagingEvidence?.revision === stage.commit &&
-                  !p.disabled &&
-                  action &&
-                  sameStagingTarget(action.target, stage.target) ? (
-                  <Badge variant="info">
-                    <T>Ready for PR</T>
-                  </Badge>
-                ) : stage && task.stagingFailure ? (
-                  <Badge variant="warning">
-                    <T>Staging</T> · {tasks.failed}
-                  </Badge>
-                ) : stage && !task.stagingEvidence ? (
-                  <Badge variant="secondary">
-                    {stage.status === "checking" && stage.task === task.threadId
-                      ? deploymentLabels.checking
-                      : active
-                        ? tasks.pending
-                        : `${gt`Local batch`} · ${tasks.passed}`}
-                  </Badge>
-                ) : batch.mode === "test" ? (
-                  <Badge
-                    variant={
-                      task.status === "passed"
-                        ? "success"
-                        : ["failed", "conflict", "changed"].includes(task.status)
-                          ? "warning"
-                          : "secondary"
-                    }
-                  >
-                    {tasks[task.status]}
-                  </Badge>
-                ) : null}
-                <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground group-data-panel-open:rotate-90" />
               </div>
-            </CollapsibleTrigger>
+              {p.onArchive && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={gt`Archive ${{ task: task.key }}`}
+                  disabled={p.archiveDisabled}
+                  onClick={() => p.onArchive?.(task)}
+                >
+                  <ArchiveIcon />
+                  <T>Archive</T>
+                </Button>
+              )}
+            </div>
+            {p.archiveError?.threadId === task.threadId && p.onArchive && (
+              <div className="px-3 pb-3">
+                <AutoRunError
+                  onDismiss={p.onDismissError}
+                  message={p.archiveError.message}
+                  retry={() => p.onArchive?.(task)}
+                  disabled={p.archiveDisabled}
+                />
+              </div>
+            )}
             <CollapsiblePanel animate={false}>
               <div className="space-y-3 px-4 pb-4">
                 {task.conflicts.length > 0 && (
@@ -1036,7 +1372,7 @@ function BatchReport(
                       task={task}
                       stage={stage}
                       disabled={active || p.disabled}
-                      gid={run?.gid}
+                      gid={gid}
                       edits={p.drafts[draftKey]}
                       onEdit={(next) => p.onEdit(draftKey, next)}
                       onCreate={
@@ -1047,16 +1383,28 @@ function BatchReport(
                       }
                     />
                   )}
-                <RunFiles run={task}>
-                  {p.onArchive && (
-                    <span className="ms-auto">
-                      <Button size="sm" variant="ghost" onClick={() => p.onArchive?.(task)}>
-                        <ArchiveIcon />
-                        <T>Archive</T>
+                {(expiredLink || recheck) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {expiredLink}
+                    {recheck && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          navigate(
+                            run
+                              ? { tab: "local", id: run.threadId }
+                              : { tab: "triage", taskId: task.key },
+                          )
+                        }
+                      >
+                        {run ? gt`Review changes` : gt`Review tasks`}
+                        <ChevronRightIcon />
                       </Button>
-                    </span>
-                  )}
-                </RunFiles>
+                    )}
+                  </div>
+                )}
+                {!batch.evidenceExpired && <RunFiles run={task} />}
                 {failed && (
                   <div className="flex flex-wrap items-center gap-2">
                     {run && (
@@ -1098,7 +1446,7 @@ function BatchReport(
                     {task.site.expected ? ` · “${task.site.expected}”` : ""}
                   </p>
                 )}
-                {task.stagingEvidence ? (
+                {batch.evidenceExpired ? null : task.stagingEvidence ? (
                   delivery ? (
                     <Collapsible>
                       <CollapsibleTrigger className="group flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
@@ -1135,11 +1483,13 @@ function BatchReport(
 function DeploymentPanel({
   batch,
   target,
+  expired,
   disabled,
   onDeploy,
 }: {
   batch: AsanaBatch;
   target: AsanaStaging | undefined;
+  expired: boolean;
   disabled: boolean;
   onDeploy: ((action: "deploy" | "retry") => void) | undefined;
 }) {
@@ -1176,7 +1526,11 @@ function DeploymentPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="flex items-center gap-1.5 text-sm font-medium">
           <GitBranchIcon className="size-4" />
-          {last ? labels[last.status] : gt`Deploy to staging`}
+          {expired && last?.verifiedAt
+            ? gt`Staging`
+            : last
+              ? labels[last.status]
+              : gt`Deploy to staging`}
         </h4>
         <code className="break-all text-muted-foreground">
           {shown.repository} · {batch.stagingBranch}
@@ -1207,7 +1561,7 @@ function DeploymentPanel({
           <T>Stopping here cannot undo a push or cancel a remote deployment.</T>
         </p>
       )}
-      {!matches && (
+      {!matches && !expired && (
         <p className="text-warning-foreground">
           <T>Check the staging settings and task approvals before continuing.</T>
         </p>

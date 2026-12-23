@@ -216,6 +216,39 @@ it("requires operate permission for tool updates even alongside a read-only chec
 });
 
 describe("RPC scope middleware", () => {
+  it.effect("rejects archive and restore for read-only delivery viewers", () =>
+    Effect.gen(function* () {
+      const tag = WS_METHODS.asanaBatchAction;
+      const only = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (k): k is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof tag> => k !== tag,
+        ),
+      );
+      const client = yield* RpcTest.makeClient(only).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            only.toLayerHandler(tag, () => Effect.void),
+            RpcAuthorization.layer([AuthFilesystemReadScope, AuthOrchestrationReadScope]),
+          ),
+        ),
+      );
+      for (const action of ["archive", "restore"] as const) {
+        expect(
+          yield* client[tag]({
+            action,
+            userGid: "user",
+            workspaceGid: "workspace",
+            id: "batch",
+            threadId: ThreadId.make("task"),
+            version: 1,
+          }).pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthOrchestrationOperateScope,
+        });
+      }
+    }),
+  );
   const tested = [WS_METHODS.serverProbe, WS_METHODS.serverRetryResourceTelemetry] as const;
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(

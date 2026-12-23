@@ -20,7 +20,7 @@ import {
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
-import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CopyIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CopyIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -50,12 +50,14 @@ export function AutoRunGroup({
   count,
   children,
   collapsed = false,
+  onOpenChange,
   color = "secondary",
 }: {
   label: string;
   count: number;
   children: ReactNode;
   collapsed?: boolean;
+  onOpenChange?: (open: boolean) => void;
   color?: "success" | "warning" | "secondary";
 }) {
   if (!count) return null;
@@ -74,7 +76,7 @@ export function AutoRunGroup({
     );
   return (
     <div className="border-t">
-      <Collapsible>
+      <Collapsible onOpenChange={onOpenChange}>
         <CollapsibleTrigger className="group flex min-h-11 w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-ring">
           <ChevronRightIcon className="size-4 group-data-panel-open:rotate-90" />
           {title}
@@ -141,10 +143,43 @@ export const hasAvailableModel = (
     options?.some((m) => m.slug === slug && !m.isUnavailable),
   );
 
-export function useAsanaCommandError() {
+export function AutoRunError({
+  message,
+  onDismiss,
+  retry,
+  disabled,
+}: {
+  message: string;
+  onDismiss: () => void;
+  retry?: () => void;
+  disabled?: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <div
+      role="alert"
+      className="flex items-center gap-2 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive"
+    >
+      <span className="min-w-0 flex-1 wrap-anywhere">{message}</span>
+      {retry && (
+        <Button variant="ghost" size="sm" disabled={disabled} onClick={retry}>
+          <T>Retry</T>
+        </Button>
+      )}
+      <Button variant="ghost" size="icon-sm" aria-label={gt`Dismiss`} onClick={onDismiss}>
+        <XIcon />
+      </Button>
+    </div>
+  );
+}
+
+export function useAsanaCommandError(view?: AsanaView) {
   const gt = useGT();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setError] = useState<{ view: AsanaView | undefined; message: string } | null>(
+    null,
+  );
+  const error = failure && failure.view === view ? failure.message : null;
   const run = async <A, E>(
     action: () => Promise<
       | { readonly _tag: "Success"; readonly value: A }
@@ -156,9 +191,11 @@ export function useAsanaCommandError() {
     const result = await action();
     setBusy(false);
     if (result._tag === "Failure") {
-      setError(
-        asanaErrorMessage(squashAtomCommandFailure(result as never)) ?? gt`The request failed.`,
-      );
+      setError({
+        view,
+        message:
+          asanaErrorMessage(squashAtomCommandFailure(result as never)) ?? gt`The request failed.`,
+      });
       return false;
     }
     return true;

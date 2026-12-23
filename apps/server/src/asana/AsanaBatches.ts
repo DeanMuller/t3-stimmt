@@ -1,10 +1,12 @@
 import {
+  ASANA_BATCH_HISTORY_LIMIT,
   AsanaBatch,
   asanaStagingTarget,
   isAsanaBatchActive,
   isAsanaBranchName,
   sameStagingTarget,
   type AsanaBatchAction,
+  type AsanaBatchReport,
   type AsanaBatchTask,
   type AsanaDeployment,
   type AsanaLocalRun,
@@ -195,6 +197,86 @@ export const makeBatchWorktree = Effect.gen(function* () {
   return { resolve, related, create, remove, apply, intact };
 });
 
+export function approvalKey(
+  batch: Pick<AsanaBatch, "userGid" | "workspaceGid">,
+  threadId: string,
+  approvedAt: number,
+) {
+  return [batch.userGid, batch.workspaceGid, threadId, approvedAt].join("\0");
+}
+const fullyArchived = (b: AsanaBatch) => b.tasks.every((t) => t.archivedAt !== undefined);
+const archivedAt = (b: AsanaBatch) => Math.max(...b.tasks.map((t) => t.archivedAt ?? 0));
+const recentArchive = (rows: readonly AsanaBatch[]) =>
+  rows.filter(fullyArchived).sort((a, b) => archivedAt(b) - archivedAt(a));
+
+// Promotion changes retention, never the chronological order used to supersede older checks.
+export function retainBatchReports(
+  rows: readonly AsanaBatch[],
+  viewer: Pick<AsanaBatch, "userGid" | "workspaceGid">,
+) {
+  const owned = (b: AsanaBatch) =>
+    b.userGid === viewer.userGid && b.workspaceGid === viewer.workspaceGid;
+  const reports = rows.filter(owned);
+  const working = new Set(
+    reports
+      .filter((b) => !fullyArchived(b))
+      .sort((a, b) => (b.restoredAt ?? b.startedAt) - (a.restoredAt ?? a.startedAt))
+      .slice(0, ASANA_BATCH_HISTORY_LIMIT),
+  );
+  const archive = new Set(
+    recentArchive(reports.filter((b) => !b.evidenceExpired)).slice(0, ASANA_BATCH_HISTORY_LIMIT),
+  );
+  const retained: AsanaBatch[] = [];
+  for (const b of rows) {
+    if (!owned(b) || working.has(b) || archive.has(b) || isAsanaBatchActive(b)) {
+      retained.push(b);
+      continue;
+    }
+    const archived = b.tasks.filter((t) => t.archivedAt !== undefined);
+    if (!archived.length) continue;
+    if (b.evidenceExpired && archived.length === b.tasks.length) {
+      retained.push(b);
+      continue;
+    }
+    retained.push({
+      ...b,
+      evidenceExpired: true,
+      tasks: archived.map((t) => ({
+        ...t,
+        files: [],
+        evidence: undefined,
+        stagingEvidence: undefined,
+        conflicts: [],
+      })),
+    });
+  }
+  return retained;
+}
+
+export function batchWindow(
+  rows: readonly AsanaBatch[],
+  archiveOffset?: number,
+): AsanaBatchReport[] {
+  const archive = recentArchive(rows);
+  if (archiveOffset !== undefined) {
+    const start = ASANA_BATCH_HISTORY_LIMIT + archiveOffset;
+    return archive.slice(start, start + ASANA_BATCH_HISTORY_LIMIT + 1);
+  }
+  const hidden = new Set(archive.slice(ASANA_BATCH_HISTORY_LIMIT));
+  const seen = new Set<string>();
+  const result: AsanaBatchReport[] = [];
+  let olderArchivedTasks = 0;
+  for (const b of rows) {
+    const target = b.projectId + "\0" + b.stagingBranch;
+    const superseded = b.mode === "test" && seen.has(target);
+    if (b.mode === "test") seen.add(target);
+    if (hidden.has(b)) olderArchivedTasks += b.tasks.length;
+    else result.push(superseded ? { ...b, superseded } : b);
+  }
+  if (olderArchivedTasks && result[0]) result[0] = { ...result[0], olderArchivedTasks };
+  return result;
+}
+
 export function changeDeliveryArchive(
   batch: AsanaBatch,
   input: ArchiveAction,
@@ -215,6 +297,7 @@ export function changeDeliveryArchive(
     return;
   return {
     ...batch,
+    ...(input.action === "restore" ? { restoredAt: now } : {}),
     deployment: { ...stage, version: stage.version + 1 },
     tasks: batch.tasks.map((t) =>
       t === task ? { ...t, archivedAt: input.action === "archive" ? now : undefined } : t,
@@ -228,6 +311,7 @@ export function nextDeployment(
 ): AsanaDeployment | undefined {
   const last = batch.deployment;
   if (
+    batch.evidenceExpired ||
     input.version !== (last?.version ?? 0) ||
     (last?.commit && !sameStagingTarget(last.target, input.target)) ||
     (input.action === "deploy" && last?.commit) ||
@@ -582,6 +666,26 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
     saveError: "Could not save the local batch report.",
     failOnCorrupt: "Could not read the batch history. The saved file was left intact.",
   });
+  // Older reports relied on the local run for the Asana link. Preserve it before that run expires.
+  const history = yield* SubscriptionRef.get(state);
+  const runsByThread = new Map((yield* current).map((r) => [r.threadId, r]));
+  let migrated = false;
+  const linked = history.map((batch) => ({
+    ...batch,
+    tasks: batch.tasks.map((task) => {
+      const run = runsByThread.get(task.threadId);
+      if (
+        task.gid ||
+        !run ||
+        run.userGid !== batch.userGid ||
+        run.workspaceGid !== batch.workspaceGid
+      )
+        return task;
+      migrated = true;
+      return { ...task, gid: run.gid };
+    }),
+  }));
+  if (migrated) yield* save(linked).pipe(Effect.ignore({ log: true }));
   const jobs = new Map<string, Fiber.Fiber<void>>();
 
   const update = Effect.fn("AsanaLocalRuns.updateBatch")(function* (
@@ -789,6 +893,22 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
     );
   });
 
+  const saveHistory = Effect.fn("AsanaLocalRuns.saveHistory")(function* (
+    rows: readonly AsanaBatch[],
+    viewer: Selection | ArchiveAction,
+  ) {
+    const next = retainBatchReports(rows, viewer);
+    const kept = new Set(next);
+    yield* save(next);
+    for (const row of rows) {
+      if (kept.has(row) || row.evidenceExpired) continue;
+      for (const task of row.tasks) {
+        if (task.evidence) yield* verify.discard(task.evidence.desktop);
+        if (task.stagingEvidence) yield* verify.discard(task.stagingEvidence.desktop);
+      }
+    }
+  }, Effect.uninterruptible);
+
   const start = Effect.fn("AsanaLocalRuns.startBatch")(
     function* (input: Selection) {
       const runs = batchSelection(input, yield* current);
@@ -811,6 +931,7 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
         startedAt: yield* Clock.currentTimeMillis,
         tasks: runs.map((item) => ({
           threadId: item.threadId,
+          gid: item.gid,
           approvedAt: item.updatedAt,
           projectGid: item.projectGid,
           key: item.key,
@@ -827,19 +948,8 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
           conflicts: [],
         })),
       };
-      const keep = rows.filter(
-        (r, i) =>
-          i < 19 || isAsanaBatchActive(r) || r.tasks.some((t) => t.archivedAt !== undefined),
-      );
-      yield* save([batch, ...keep]);
+      yield* saveHistory([batch, ...rows], input);
       jobs.set(batch.id, yield* forkTask(scope, execute(batch, runs)));
-      const keepSet = new Set(keep);
-      for (const row of rows)
-        if (!keepSet.has(row))
-          for (const task of row.tasks) {
-            if (task.evidence) yield* verify.discard(task.evidence.desktop);
-            if (task.stagingEvidence) yield* verify.discard(task.stagingEvidence.desktop);
-          }
     },
     Effect.uninterruptible,
     lock.withPermits(1),
@@ -850,7 +960,10 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
     const batch = rows.find((b) => b.id === input.id);
     const next = batch && changeDeliveryArchive(batch, input, yield* Clock.currentTimeMillis);
     if (!next) return yield* failure("Check the current delivery and task, then try again.");
-    yield* save(rows.map((row) => (row === batch ? next : row)));
+    yield* saveHistory(
+      rows.map((row) => (row === batch ? next : row)),
+      input,
+    );
   }, lock.withPermits(1));
 
   const action = Effect.fn("AsanaLocalRuns.batchAction")(function* (input: AsanaBatchAction) {
@@ -900,9 +1013,26 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
 
   return {
     action,
-    changes: corruptError
-      ? Stream.fail(corruptError)
-      : viewerStream(asana, state, (rows, viewer) => rows.filter((r) => matchesViewer(r, viewer))),
+    changes: (archiveOffset?: number) =>
+      corruptError
+        ? Stream.fail(corruptError)
+        : viewerStream(asana, state, (rows, viewer) =>
+            batchWindow(
+              rows.filter((r) => matchesViewer(r, viewer)),
+              archiveOffset,
+            ),
+          ),
+    verifiedApprovals: SubscriptionRef.changes(state).pipe(
+      Stream.map((rows) => {
+        const approvals = new Set<string>();
+        for (const b of rows)
+          if (b.deployment?.verifiedAt)
+            for (const t of b.tasks)
+              if (t.approvedAt !== undefined)
+                approvals.add(approvalKey(b, t.threadId, t.approvedAt));
+        return approvals;
+      }),
+    ),
     activity: SubscriptionRef.changes(state).pipe(
       Stream.map((rows) => rows.filter(isAsanaBatchActive).length),
       Stream.changes,

@@ -254,7 +254,7 @@ import {
   AsanaLocalRun,
   AsanaLocalStart,
   AsanaLocalAction,
-  AsanaBatch,
+  AsanaBatchReport,
   AsanaBatchAction,
   AsanaAutoRunConfig,
   AsanaAutoRunOverride,
@@ -1794,10 +1794,12 @@ const WsAsanaLocalSubscribeRpc = asanaStreamRpc(
 );
 const WsAsanaLocalStartRpc = asanaRpc(WS_METHODS.asanaLocalStart, AsanaLocalStart, Schema.Void);
 const WsAsanaLocalActionRpc = asanaRpc(WS_METHODS.asanaLocalAction, AsanaLocalAction, Schema.Void);
-const WsAsanaBatchSubscribeRpc = asanaStreamRpc(
-  WS_METHODS.asanaBatchSubscribe,
-  Schema.Array(AsanaBatch),
-);
+const WsAsanaBatchSubscribeRpc = Rpc.make(WS_METHODS.asanaBatchSubscribe, {
+  payload: Schema.Struct({ archiveOffset: Schema.optional(NonNegativeInt) }),
+  success: Schema.Array(AsanaBatchReport),
+  error: AsanaRpcError,
+  stream: true,
+});
 const WsAsanaBatchActionRpc = asanaRpc(WS_METHODS.asanaBatchAction, AsanaBatchAction, Schema.Void);
 const WsAsanaAutoRunSubscribeRpc = asanaStreamRpc(
   WS_METHODS.asanaAutoRunSubscribe,

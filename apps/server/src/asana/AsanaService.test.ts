@@ -48,6 +48,8 @@ import {
 import { localCheck } from "./AsanaLocalVerification.ts";
 import {
   batchSelection,
+  batchWindow,
+  retainBatchReports,
   changeDeliveryArchive,
   makeBatchWorktree,
   makeDelivery,
@@ -264,6 +266,65 @@ describe("AsanaService", () => {
     expect(restored.tasks).toEqual([...verified.tasks, other]);
     expect(nextDeployment(restored, { ...pr, version: 1 })).toBeUndefined();
     expect(nextDeployment(restored, { ...pr, version: 3 })?.task).toBe(threadId);
+
+    const full = changeDeliveryArchive(verified, archive, 10)!;
+    const history = Array.from({ length: 20 }, (_, i) => ({
+      ...batch,
+      startedAt: 50 - i,
+      id: "working-" + i,
+    }));
+    const saved = retainBatchReports([...history, full], archive);
+    expect(saved).toHaveLength(21);
+    const revived = changeDeliveryArchive(full, { ...archive, version: 2, action: "restore" }, 60)!;
+    const next = retainBatchReports(
+      [{ ...batch, startedAt: 70, id: "new" }, ...history, revived],
+      archive,
+    );
+    expect(next).toHaveLength(20);
+    expect(next.at(-1)).toEqual(revived);
+    const archives = history.map((b) => ({
+      ...full,
+      id: b.id,
+      tasks: full.tasks.map((t) => ({
+        ...t,
+        archivedAt: b.startedAt,
+        stagingEvidence: { desktop: b.id + "-desktop", mobile: b.id + "-mobile", revision: "abc" },
+      })),
+    }));
+    const compact = retainBatchReports(
+      [...archives, full, ...next.map((b) => ({ ...b, id: "test-" + b.id }))],
+      archive,
+    );
+    expect(compact).toHaveLength(41);
+    expect(batchWindow(compact)[0]?.olderArchivedTasks).toBe(1);
+    const older = batchWindow(compact, 0);
+    expect(older).toHaveLength(1);
+    expect(older[0]?.evidenceExpired).toBe(true);
+    const expired = changeDeliveryArchive(
+      older[0]!,
+      { ...archive, version: 2, action: "restore" },
+      80,
+    )!;
+    expect(nextDeployment(expired, { ...pr, version: 3 })).toBeUndefined();
+    const rearchived = changeDeliveryArchive(expired, { ...archive, version: 3 }, 90)!;
+    const foreign = [
+      { ...archives[0]!, id: "other-workspace", workspaceGid: "other" },
+      { ...archives[0]!, id: "other-user", userGid: "other" },
+    ];
+    const scoped = retainBatchReports([...archives, full, ...foreign], archive);
+    expect(scoped.slice(-2)).toEqual(foreign);
+    expect(scoped[20]?.evidenceExpired).toBe(true);
+    const kept = retainBatchReports([rearchived, ...archives], archive);
+    expect(kept.filter((b) => b.tasks[0]?.stagingEvidence)).toHaveLength(20);
+    expect(batchWindow(kept)[0]?.id).toBe(rearchived.id);
+    expect(batchWindow(kept, 0)[0]?.tasks[0]?.stagingEvidence).toEqual(
+      archives.at(-1)?.tasks[0]?.stagingEvidence,
+    );
+    const failed = { ...batch, id: "old-failure", status: "blocked" as const };
+    const newerArchives = archives.map((a) => ({ ...a, projectId: ProjectId.make("other-shop") }));
+    const visible = batchWindow([...newerArchives, full, failed]);
+    expect(visible.some((b) => b.id === full.id)).toBe(false);
+    expect(visible.find((b) => b.id === failed.id)?.superseded).toBe(true);
   });
   it("only sends a batch to a single staging site with one agreed login", () => {
     const projectId = ProjectId.make("shop");

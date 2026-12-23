@@ -16,6 +16,7 @@ import {
   type AsanaAutoRunState,
   type AsanaAutoRunTask,
   type AsanaBatch,
+  type AsanaBatchReport,
   type AsanaComplexity,
   type AsanaLocalRun,
   type EnvironmentId,
@@ -46,7 +47,7 @@ import {
   ShieldCheckIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { asanaEnvironment, asanaPreviewStageAtom } from "~/state/asana";
@@ -72,6 +73,7 @@ import {
   AsanaStagingOptions,
   AsanaTaskLink,
   AutoRunCtx,
+  AutoRunError,
   AutoRunGroup,
   BriefField,
   COMPLEXITY_BADGE,
@@ -145,10 +147,11 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
   const override = useAtomCommand(asanaEnvironment.overrideAutoRun, { reportFailure: false });
   const save = useAtomCommand(asanaEnvironment.saveAutoRun, { reportFailure: false });
   const scan = useAtomCommand(asanaEnvironment.scanAutoRun, { reportFailure: false });
-  const { busy, error, setError, run: runAction } = useAsanaCommandError();
+  const { busy, error, setError, run: runAction } = useAsanaCommandError(view);
   const format = useClientSettings((s) => s.timestampFormat);
 
   const navigate: NavigateAutoRun = (next) => {
+    setError(null);
     setView(next);
     setEditing(false);
     props.resetScrollTop();
@@ -212,7 +215,7 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
     setEditing(true);
     props.resetScrollTop();
   };
-  const triage = view.tab === "triage" && configured;
+
   const actions = (
     <Menu>
       <MenuTrigger aria-label={gt`More actions`} render={<Button size="icon-sm" variant="ghost" />}>
@@ -259,7 +262,6 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
           {running ? gt`Scanning Asana` : gt`Scan now`}
         </Button>
       )}
-      {triage && actions}
     </div>
   );
 
@@ -299,18 +301,29 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
         </h2>
         <span className="truncate text-sm text-muted-foreground">{props.workspace}</span>
       </div>
-      {!triage && (!configuring || (!configured && !editing)) && actions}
+      {!configuring
+        ? actions
+        : !configured &&
+          !editing && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setPreview("code");
+                props.resetScrollTop();
+              }}
+            >
+              <LayersIcon />
+              <T>Example batch</T>
+            </Button>
+          )}
     </div>
   );
   return (
     <AutoRunCtx.Provider value={env}>
       <section className="@container mx-auto flex w-full max-w-6xl flex-col gap-5">
         {configuring && brand}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <AutoRunError message={error} onDismiss={() => setError(null)} />}
         {configuring ? (
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
@@ -337,7 +350,7 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
           <>
             {local.error && <RetryAlert error={local.error} onRetry={local.refresh} />}
             {reports.error && <RetryAlert error={reports.error} onRetry={reports.refresh} />}
-            <div className="grid gap-5 @5xl:grid-cols-[11rem_minmax(0,1fr)] @5xl:gap-8">
+            <div className="grid gap-5 @5xl:grid-cols-[12rem_minmax(0,1fr)] @5xl:gap-8">
               <div className="min-w-0 space-y-4 @5xl:sticky @5xl:top-2 @5xl:self-start">
                 {brand}
                 <nav
@@ -363,6 +376,7 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
                 (configured || local.data?.length || reports.data?.length) ? (
                   <AsanaOverview
                     state={state}
+                    runsLoaded={local.isSuccess}
                     runs={local.data ?? []}
                     batches={reports.data ?? []}
                     controls={controls}
@@ -372,6 +386,7 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
                 ) : null}
                 {view.tab === "triage" && configured && config && (
                   <ScanResults
+                    initialSearch={view.taskId ?? ""}
                     controls={controls}
                     key={`${environmentId}\0${config.userGid}\0${config.workspaceGid}`}
                     briefs={briefs}
@@ -395,6 +410,11 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
                 {view.tab !== "overview" && view.tab !== "triage" ? (
                   local.data && reports.data ? (
                     <AsanaLocalActivity
+                      key={view.tab}
+                      onEmptyDelivery={() =>
+                        setView((current) => (current === view ? { tab: "delivery" } : current))
+                      }
+                      olderArchivedTasks={reports.data[0]?.olderArchivedTasks ?? 0}
                       picked={batchSelection}
                       setPicked={setBatchSelection}
                       drafts={drafts}
@@ -799,6 +819,7 @@ function AutoRunSettings(
 }
 
 function ScanResults(p: {
+  initialSearch: string;
   controls: ReactNode;
   briefs: Record<string, string>;
   setBriefs: (v: Record<string, string>) => void;
@@ -816,12 +837,14 @@ function ScanResults(p: {
   const { navigate, project } = useAutoRun();
   const { complexity: levels } = useAutoRunLabels();
   const format = useClientSettings((s) => s.timestampFormat);
-  const [filter, setFilter] = useState("");
+  const [projectFilter, setFilter] = useState("");
+  const searchButton = useRef<HTMLButtonElement>(null);
   const [detailFilter, setDetailFilter] = useState("");
-  const [search, setSearch] = useState("");
-  const [searching, setSearching] = useState(false);
+  const [search, setSearch] = useState(p.initialSearch);
+  const [searching, setSearching] = useState(Boolean(p.initialSearch));
   const [available, setAvailable] = useState(false);
   const closeSearch = () => {
+    searchButton.current?.focus();
     setSearching(false);
     setSearch("");
   };
@@ -835,6 +858,8 @@ function ScanResults(p: {
     success && (applied.size !== excluded.length || excluded.some((s) => !applied.has(s))),
   );
   const mappings = new Map(p.config.projects.map((c) => [c.gid, c]));
+  const filter = mappings.has(projectFilter) ? projectFilter : "";
+  const filterCount = Number(Boolean(filter)) + Number(Boolean(detailFilter));
   const pickedSet = new Set(p.picked);
   const results = scanTasks(p.state, p.runs);
 
@@ -986,67 +1011,39 @@ function ScanResults(p: {
       {success && (
         <>
           <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-2 border-b">
-            {searching ? (
-              <div className="flex min-w-32 flex-1 items-center gap-1 py-1">
-                <Input
-                  autoFocus
-                  type="search"
-                  size="sm"
-                  value={search}
-                  onChange={(e) => setSearch(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      closeSearch();
-                    }
-                  }}
-                  placeholder={gt`Search by title or task ID`}
-                  aria-label={gt`Search by title or task ID`}
-                />
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={gt`Close search`}
-                  onClick={closeSearch}
+            <div className="flex flex-wrap gap-x-4">
+              {(
+                [
+                  [false, gt`All tasks`, allCount],
+                  [true, gt`Available to run`, eligibleCount],
+                ] as const
+              ).map(([only, label, count]) => (
+                <button
+                  type="button"
+                  key={label}
+                  aria-pressed={available === only}
+                  onClick={() => setAvailable(only)}
+                  className="-mb-px flex min-h-11 items-center gap-1.5 border-b-2 border-transparent text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-ring aria-pressed:border-foreground aria-pressed:text-foreground @xl:text-sm"
                 >
-                  <XIcon />
-                </Button>
-              </div>
-            ) : (
-              <div className="flex flex-wrap gap-x-4">
-                {(
-                  [
-                    [false, gt`All tasks`, allCount],
-                    [true, gt`Available to run`, eligibleCount],
-                  ] as const
-                ).map(([only, label, count]) => (
-                  <button
-                    type="button"
-                    key={label}
-                    aria-pressed={available === only}
-                    onClick={() => setAvailable(only)}
-                    className="-mb-px flex min-h-11 items-center gap-1.5 border-b-2 border-transparent text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-ring aria-pressed:border-foreground aria-pressed:text-foreground @xl:text-sm"
-                  >
-                    {label}
-                    <Badge variant="secondary">{count}</Badge>
-                  </button>
-                ))}
-              </div>
-            )}
+                  {label}
+                  <Badge variant="secondary">{count}</Badge>
+                </button>
+              ))}
+            </div>
             <div className="ml-auto flex items-center gap-1">
-              {!searching && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={gt`Search`}
-                  onClick={() => setSearching(true)}
-                >
-                  <SearchIcon />
-                  <span className="hidden @xl:inline">
-                    <T>Search</T>
-                  </span>
-                </Button>
-              )}
+              <Button
+                ref={searchButton}
+                aria-expanded={searching}
+                variant="ghost"
+                size="sm"
+                aria-label={gt`Search`}
+                onClick={() => (searching ? closeSearch() : setSearching(true))}
+              >
+                <SearchIcon />
+                <span className="hidden @xl:inline">
+                  <T>Search</T>
+                </span>
+              </Button>
               <Popover>
                 <PopoverTrigger
                   aria-label={gt`Filters`}
@@ -1056,6 +1053,7 @@ function ScanResults(p: {
                   <span className="hidden @xl:inline">
                     <T>Filters</T>
                   </span>
+                  {filterCount > 0 && <Badge variant="secondary">{filterCount}</Badge>}
                 </PopoverTrigger>
                 <PopoverPopup align="end" width="sm">
                   <div className="grid gap-3 text-xs text-muted-foreground">
@@ -1098,14 +1096,35 @@ function ScanResults(p: {
               </Popover>
             </div>
           </div>
-          {(filter || detailFilter || (searching && available)) && (
+          {searching && (
+            <div className="flex min-w-32 w-full items-center gap-1 py-1">
+              <Input
+                autoFocus
+                type="search"
+                size="sm"
+                value={search}
+                onChange={(e) => setSearch(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    closeSearch();
+                  }
+                }}
+                placeholder={gt`Search by title or task ID`}
+                aria-label={gt`Search by title or task ID`}
+              />
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt`Close search`}
+                onClick={closeSearch}
+              >
+                <XIcon />
+              </Button>
+            </div>
+          )}
+          {(filter || detailFilter) && (
             <div className="flex flex-wrap gap-2">
-              {searching && available && (
-                <Button size="sm" variant="secondary" onClick={() => setAvailable(false)}>
-                  <T>Available to run</T>
-                  <XIcon />
-                </Button>
-              )}
               {detailFilter && (
                 <Button size="sm" variant="secondary" onClick={() => setDetailFilter("")}>
                   {viewLabel}
@@ -1114,7 +1133,7 @@ function ScanResults(p: {
               )}
               {filter && (
                 <Button size="sm" variant="secondary" onClick={() => setFilter("")}>
-                  <span className="max-w-40 truncate">{mappings.get(filter)?.name ?? filter}</span>
+                  <span className="max-w-40 truncate">{mappings.get(filter)?.name}</span>
                   <XIcon />
                 </Button>
               )}
@@ -1122,7 +1141,7 @@ function ScanResults(p: {
           )}
         </>
       )}
-      {p.canStart && success && (p.picked.length > 0 || (!limit && eligibleCount > 0)) && (
+      {p.canStart && success && (selected.length > 0 || (!limit && eligibleCount > 0)) && (
         <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span role="status" className="text-muted-foreground">
@@ -1130,7 +1149,7 @@ function ScanResults(p: {
                 ? gt`${{ count: selected.length }} of ${{ limit }} selected`
                 : gt`All local run slots are in use.`}
             </span>
-            {p.picked.length > 0 && (
+            {selected.length > 0 && (
               <InlineButton onClick={() => p.setPicked([])}>
                 <T>Clear</T>
               </InlineButton>
@@ -1371,11 +1390,11 @@ function BatchProgress({ batch, projectName }: { batch: AsanaBatch; projectName:
   const { navigate } = useAutoRun();
   const { deployment: labels } = useAutoRunLabels();
   const stage = batch.deployment;
-  const ok = batch.status === "passed";
+  const ok = batch.status === "passed" && !batch.evidenceExpired;
   const pending = isAsanaBatchActive(batch);
-  const deployed = Boolean(
-    stage?.verifiedAt || stage?.status === "checking" || stage?.problem === "functional",
-  );
+  const deployed =
+    !batch.evidenceExpired &&
+    Boolean(stage?.verifiedAt || stage?.status === "checking" || stage?.problem === "functional");
   return (
     <AsanaBatchProgress
       project={`${projectName} · ${batch.stagingBranch}`}
@@ -1385,7 +1404,11 @@ function BatchProgress({ batch, projectName }: { batch: AsanaBatch; projectName:
         open: () => navigate({ tab: "batches", id: batch.id }),
       }}
       deployment={{
-        label: stage ? labels[stage.status] : gt`Not deployed`,
+        label: batch.evidenceExpired
+          ? gt`Check required`
+          : stage
+            ? labels[stage.status]
+            : gt`Not deployed`,
         done: deployed,
         open: () => navigate({ tab: ok ? "staging" : "batches", id: batch.id }),
       }}
@@ -1413,9 +1436,10 @@ function BatchProgress({ batch, projectName }: { batch: AsanaBatch; projectName:
 }
 
 function AsanaOverview(p: {
+  runsLoaded: boolean;
   state: AsanaAutoRunState;
   runs: readonly AsanaLocalRun[];
-  batches: readonly AsanaBatch[];
+  batches: readonly AsanaBatchReport[];
   controls: ReactNode;
   schedule: ReactNode;
   workspace: string;
@@ -1440,23 +1464,23 @@ function AsanaOverview(p: {
     const b = batch.tasks.some((t) => t.archivedAt !== undefined)
       ? { ...batch, tasks: batch.tasks.filter((t) => t.archivedAt === undefined) }
       : batch;
+    const key = b.projectId + "\0" + b.stagingBranch;
+    const current = b.mode === "test" && !batch.superseded && !seenTargets.has(key);
+    if (b.mode === "test") seenTargets.add(key);
     if (!b.tasks.length) continue;
     visibleBatches.push(b);
     if (b.deployment?.verifiedAt) completed.push(b);
-    if (b.mode === "test") {
-      const key = `${b.projectId}\0${b.stagingBranch}`;
-      if (!seenTargets.has(key)) {
-        seenTargets.add(key);
-        currentSet.add(b);
-        if (!featured || (isAsanaBatchActive(b) && !isAsanaBatchActive(featured))) featured = b;
-      }
+    if (current) {
+      currentSet.add(b);
+      if (!featured || (isAsanaBatchActive(b) && !isAsanaBatchActive(featured))) featured = b;
     }
   }
   const activeReports = visibleBatches.filter((b) => isAsanaBatchActive(b) && b !== featured);
   const attention = visibleBatches.filter(
     (b) =>
       !isAsanaBatchActive(b) &&
-      ((currentSet.has(b) &&
+      ((!b.deployment?.verifiedAt &&
+        currentSet.has(b) &&
         (b.status === "blocked" ||
           b.deployment?.status === "blocked" ||
           b.deployment?.status === "stopped")) ||
@@ -1472,11 +1496,13 @@ function AsanaOverview(p: {
     else if (
       r.site &&
       r.status === "approved" &&
+      !r.stagingVerified &&
       !testedApprovals.has(`${r.threadId}\0${r.updatedAt}`)
     )
       approved.push(r);
   }
 
+  const runIds = new Set(p.runs.map((r) => r.threadId));
   const attentionRows: Array<{
     key: string;
     icon: ReactNode;
@@ -1490,27 +1516,33 @@ function AsanaOverview(p: {
         (t) => t.stagingFailure || t.status === "failed" || t.status === "conflict",
       );
       const deliver = Boolean(b.deployment?.verifiedAt);
+      const expired =
+        deliver &&
+        (b.evidenceExpired || (p.runsLoaded && b.tasks.some((t) => !runIds.has(t.threadId))));
       return {
         key: b.id,
-        icon: deliver ? (
-          <PullRequestGlyph.pullRequest className="size-4 text-muted-foreground" />
-        ) : (
-          <CircleAlertIcon className="size-4 text-warning-foreground" />
-        ),
+        icon:
+          deliver && !expired ? (
+            <PullRequestGlyph.pullRequest className="size-4 text-muted-foreground" />
+          ) : (
+            <CircleAlertIcon className="size-4 text-warning-foreground" />
+          ),
         title: failed
           ? `${failed.key} · ${taskTitle(failed)}`
           : `${project(b.projectId)} · ${b.tasks.map((t) => t.key).join(", ")}`,
         subtitle:
           (failed ? `${project(b.projectId)} · ` : "") +
-          (deliver
-            ? gt`Review drafts and pull requests`
-            : failed?.stagingFailure
-              ? failed.stagingFailure.device === "mobile"
-                ? gt`Mobile check failed on staging`
-                : gt`Desktop check failed on staging`
-              : b.deployment?.status === "stopped"
-                ? gt`Verification stopped`
-                : gt`Check required`),
+          (expired
+            ? gt`Verification expired. Run the task again.`
+            : deliver
+              ? gt`Review drafts and pull requests`
+              : failed?.stagingFailure
+                ? failed.stagingFailure.device === "mobile"
+                  ? gt`Mobile check failed on staging`
+                  : gt`Desktop check failed on staging`
+                : b.deployment?.status === "stopped"
+                  ? gt`Verification stopped`
+                  : gt`Check required`),
         cta: deliver ? gt`Review delivery` : failed ? gt`Review failure` : gt`View report`,
         onClick: () => navigate(reportView(b)),
       };
@@ -1564,51 +1596,41 @@ function AsanaOverview(p: {
 
   return (
     <>
-      {attentionRows.length > 0 && (
-        <section className="space-y-2.5">
-          <h3 className="flex items-center gap-2 text-base font-semibold">
-            <T>Needs attention</T>
-            <Badge variant="secondary">{attentionRows.length}</Badge>
-          </h3>
-          <div className="divide-y rounded-xl border bg-card">
-            {attentionRows.map((row, i) => (
-              <div key={row.key} className="flex flex-wrap items-center gap-3 px-4 py-3">
-                {row.icon}
-                <div className="min-w-36 flex-1 text-sm">
-                  <p className="wrap-anywhere font-medium">{row.title}</p>
-                  <p className="mt-1 truncate text-xs text-muted-foreground">{row.subtitle}</p>
-                </div>
-                <Button size="sm" variant={i === 0 ? "default" : "outline"} onClick={row.onClick}>
-                  {row.cta}
-                </Button>
+      <h3 className="text-xl font-semibold tracking-tight">
+        <T>Overview</T>
+      </h3>
+      <AutoRunGroup label={gt`Needs attention`} color="warning" count={attentionRows.length}>
+        <div className="divide-y rounded-xl border bg-card">
+          {attentionRows.map((row, i) => (
+            <div key={row.key} className="flex flex-wrap items-center gap-3 px-4 py-3">
+              {row.icon}
+              <div className="min-w-36 flex-1 text-sm">
+                <p className="wrap-anywhere font-medium">{row.title}</p>
+                <p className="mt-1 truncate text-xs text-muted-foreground">{row.subtitle}</p>
               </div>
-            ))}
-          </div>
-        </section>
-      )}
-      {runningRows.length > 0 && (
-        <section className="space-y-2">
-          <h3 className="flex items-center gap-2 text-base font-semibold">
-            <ActivityIcon className="size-4" />
-            <T>Running</T>
-            <Badge variant="secondary">{runningRows.length}</Badge>
-          </h3>
-          <div className="divide-y rounded-xl border bg-card">
-            {runningRows.map((row) => (
-              <button
-                key={row.key}
-                type="button"
-                onClick={row.onClick}
-                className="flex w-full items-center gap-3 px-4 py-3 text-start text-sm hover:bg-muted"
-              >
-                <span className="min-w-0 flex-1 truncate">{row.label}</span>
-                <Badge variant="info">{row.status}</Badge>
-                <ChevronRightIcon className="size-4" />
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+              <Button size="sm" variant={i === 0 ? "default" : "outline"} onClick={row.onClick}>
+                {row.cta}
+              </Button>
+            </div>
+          ))}
+        </div>
+      </AutoRunGroup>
+      <AutoRunGroup label={gt`Running`} count={runningRows.length}>
+        <div className="divide-y rounded-xl border bg-card">
+          {runningRows.map((row) => (
+            <button
+              key={row.key}
+              type="button"
+              onClick={row.onClick}
+              className="flex w-full items-center gap-3 px-4 py-3 text-start text-sm hover:bg-muted"
+            >
+              <span className="min-w-0 flex-1 truncate">{row.label}</span>
+              <Badge variant="info">{row.status}</Badge>
+              <ChevronRightIcon className="size-4" />
+            </button>
+          ))}
+        </div>
+      </AutoRunGroup>
       {featured && (
         <BatchProgress
           key={featured.id}
