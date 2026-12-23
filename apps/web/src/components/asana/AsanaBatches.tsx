@@ -16,7 +16,10 @@ import {
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
   ChevronRightIcon,
+  CloudUploadIcon,
   DownloadIcon,
   GitBranchIcon,
   LayersIcon,
@@ -52,6 +55,7 @@ import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Capture, LocalRunHistory, RunEvidence, RunFiles } from "./AsanaLocalRuns";
 import {
   AsanaTaskLink,
+  AutoRunGroup,
   CopyTextButton,
   taskTitle,
   useAutoRun,
@@ -151,6 +155,7 @@ function PublishConfirmation(p: {
 export function AsanaLocalActivity(p: ActivityProps) {
   const gt = useGT();
   const { environmentId, userGid, workspaceGid, navigate, project } = useAutoRun();
+  const { site: siteLabels } = useAutoRunLabels();
   const command = useAtomCommand(asanaEnvironment.batchAction, { reportFailure: false });
   const canCheck = useAtomValue(
     asanaEnvironment.batchAction.permissionAtom(environmentId, { action: "check" }),
@@ -160,6 +165,9 @@ export function AsanaLocalActivity(p: ActivityProps) {
   );
   const canStop = useAtomValue(
     asanaEnvironment.batchAction.permissionAtom(environmentId, { action: "stop" }),
+  );
+  const canArchive = useAtomValue(
+    asanaEnvironment.batchAction.permissionAtom(environmentId, { action: "archive" }),
   );
   const canDeploy = useAtomValue(
     asanaEnvironment.batchAction.permissionAtom(environmentId, { action: "deploy" }),
@@ -192,6 +200,7 @@ export function AsanaLocalActivity(p: ActivityProps) {
   const { view } = p;
   const builder = view.tab === "batches";
   const staging = view.tab === "staging";
+  const delivery = view.tab === "delivery";
   const visible = p.batches.filter(
     (b) =>
       builder ||
@@ -206,7 +215,9 @@ export function AsanaLocalActivity(p: ActivityProps) {
           b.tasks.length === sub.threadIds.length &&
           b.tasks.every((t) => sub.threadIds.includes(t.threadId)),
       )
-    : visible.find((b) => b.id === view.id);
+    : visible.find(
+        (b) => b.id === view.id && (!delivery || b.tasks.some((t) => t.archivedAt === undefined)),
+      );
   const ordered = visible.toSorted(
     (a, b) => Number(isAsanaBatchActive(b)) - Number(isAsanaBatchActive(a)),
   );
@@ -230,7 +241,9 @@ export function AsanaLocalActivity(p: ActivityProps) {
     }
     if (result._tag === "Failure")
       setError({
-        ...("id" in input ? { batchId: input.id } : {}),
+        ...("id" in input && input.action !== "restore" && input.action !== "archive"
+          ? { batchId: input.id }
+          : {}),
         message: asanaErrorMessage(squashAtomCommandFailure(result)) ?? gt`The request failed.`,
       });
   };
@@ -255,6 +268,7 @@ export function AsanaLocalActivity(p: ActivityProps) {
         {problem}
         {p.runs.length ? (
           <LocalRunHistory
+            verifiedApprovals={verifiedApprovals}
             runs={p.runs}
             selected={view.id}
             onCheck={canCheck && !pending ? (run) => submit("check", [run]) : undefined}
@@ -272,12 +286,133 @@ export function AsanaLocalActivity(p: ActivityProps) {
       </>
     );
 
+  const choices = Array.from(groups, ([key, items]) => ({ key, items, first: items[0]! }));
+  const current =
+    choices.find(({ items }) => items.some((task) => task.threadId === view.taskId)) ?? choices[0];
   const heading = builder ? gt`Batches` : staging ? gt`Staging` : gt`Delivery`;
-  if (selected) {
+  const archived: Array<{ batch: AsanaBatch; task: AsanaBatchTask }> = [];
+  const history: AsanaBatch[] = [];
+  const queue: AsanaBatch[] = [];
+  for (const batch of ordered) {
+    if (delivery) {
+      for (const task of batch.tasks) {
+        if (task.archivedAt !== undefined && (!selected || selected === batch))
+          archived.push({ batch, task });
+      }
+      if (batch.tasks.every((t) => t.archivedAt !== undefined)) continue;
+    }
+    if (
+      !builder &&
+      (staging
+        ? batch.deployment?.verifiedAt
+        : batch.tasks.every((t) => t.prNumber || t.archivedAt !== undefined))
+    )
+      history.push(batch);
+    else queue.push(batch);
+  }
+  const changeArchive = (
+    batch: AsanaBatch,
+    task: AsanaBatchTask,
+    action: "archive" | "restore",
+  ) => {
+    if (!batch.deployment) return;
+    void send({
+      action,
+      userGid,
+      workspaceGid,
+      id: batch.id,
+      threadId: task.threadId,
+      version: batch.deployment.version,
+    });
+  };
+  const archive = archived.length > 0 && (
+    <AutoRunGroup label={gt`Archived`} count={archived.length} collapsed>
+      <div className="divide-y rounded-xl border bg-card px-3">
+        {archived
+          .toSorted((a, b) => b.task.archivedAt! - a.task.archivedAt!)
+          .map(({ batch, task }) => (
+            <div className="flex items-center gap-3 py-3" key={`${batch.id}:${task.threadId}`}>
+              <ArchiveIcon className="size-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0 flex-1">
+                <div className="wrap-anywhere text-sm font-medium">{taskTitle(task)}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <code>{task.key}</code>
+                  {project(batch.projectId)}
+                  {task.prNumber && (
+                    <span>
+                      <T>PR</T> {"#"}
+                      {task.prNumber}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {canArchive && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={pending || isAsanaBatchActive(batch)}
+                  onClick={() => changeArchive(batch, task, "restore")}
+                >
+                  <ArchiveRestoreIcon />
+                  <T>Restore</T>
+                </Button>
+              )}
+            </div>
+          ))}
+      </div>
+    </AutoRunGroup>
+  );
+  const featured = builder ? undefined : queue[0];
+  const remaining = featured ? queue.slice(1) : queue;
+  const report = (selected: AsanaBatch) => {
     const selectedThreads = new Set(selected.tasks.map((t) => t.threadId));
-    const group = [...groups].find(([, items]) =>
+    const group = choices.find(({ items }) =>
       items.some((item) => selectedThreads.has(item.threadId)),
     );
+    return (
+      <BatchReport
+        key={selected.id}
+        title={project(selected.projectId)}
+        batch={selected}
+        target={asanaStagingTarget(p.config, selected)}
+        view={view}
+        drafts={p.drafts}
+        onEdit={p.onEdit}
+        onConfigure={p.onConfigure}
+        runs={p.runs}
+        disabled={
+          pending ||
+          active.some((row) => row.projectId === selected.projectId && row.id !== selected.id)
+        }
+        onArchive={
+          delivery && canArchive && !pending && !isAsanaBatchActive(selected)
+            ? (task) => changeArchive(selected, task, "archive")
+            : undefined
+        }
+        onDeliver={canDeploy ? (input) => void send(input) : undefined}
+        error={error?.batchId === selected.id ? error.message : null}
+        onExclude={
+          group && canTest && !pending && !selected.deployment
+            ? (id) => {
+                const { key, items } = group;
+                const previous =
+                  selected.mode === "check"
+                    ? (p.picked[key] ?? items.slice(0, ASANA_BATCH_LIMIT).map((t) => t.threadId))
+                    : selected.tasks.map((t) => t.threadId);
+                p.setPicked({ ...p.picked, [key]: previous.filter((thread) => thread !== id) });
+                navigate({ tab: "batches", taskId: id });
+              }
+            : undefined
+        }
+        onStop={
+          canStop
+            ? () => void send({ action: "stop", id: selected.id, userGid, workspaceGid })
+            : undefined
+        }
+      />
+    );
+  };
+  if (selected)
     return (
       <section className="space-y-3">
         <InlineButton
@@ -290,61 +425,87 @@ export function AsanaLocalActivity(p: ActivityProps) {
           <ChevronRightIcon className="size-4 rotate-180" />
           {heading}
         </InlineButton>
-        <BatchReport
-          key={selected.id}
-          title={project(selected.projectId)}
-          batch={selected}
-          target={asanaStagingTarget(p.config, selected)}
-          view={view}
-          drafts={p.drafts}
-          onEdit={p.onEdit}
-          onConfigure={p.onConfigure}
-          runs={p.runs}
-          disabled={
-            pending ||
-            active.some((row) => row.projectId === selected.projectId && row.id !== selected.id)
-          }
-          onDeliver={canDeploy ? (input) => void send(input) : undefined}
-          error={error?.batchId === selected.id ? error.message : null}
-          onExclude={
-            group && canTest && !pending && !selected.deployment
-              ? (id) => {
-                  const [key, items] = group;
-                  const previous =
-                    selected.mode === "check"
-                      ? (p.picked[key] ?? items.slice(0, ASANA_BATCH_LIMIT).map((t) => t.threadId))
-                      : selected.tasks.map((t) => t.threadId);
-                  p.setPicked({ ...p.picked, [key]: previous.filter((thread) => thread !== id) });
-                  navigate({ tab: "batches" });
-                }
-              : undefined
-          }
-          onStop={
-            canStop
-              ? () => void send({ action: "stop", id: selected.id, userGid, workspaceGid })
-              : undefined
-          }
-        />
+        {problem}
+        {report(selected)}
+        {archive}
       </section>
     );
-  }
-
+  const rows = (items: readonly AsanaBatch[]) => (
+    <div className="divide-y overflow-hidden rounded-xl border bg-card">
+      {items.map((batch) => (
+        <ReportRow
+          key={batch.id}
+          title={project(batch.projectId)}
+          batch={
+            delivery
+              ? { ...batch, tasks: batch.tasks.filter((t) => t.archivedAt === undefined) }
+              : batch
+          }
+          open={() => {
+            setError(null);
+            navigate({ tab: view.tab, id: batch.id });
+          }}
+        />
+      ))}
+    </div>
+  );
   return (
-    <section className="space-y-4">
-      <h3 className="text-base font-semibold">{heading}</h3>
+    <section className="space-y-5">
+      <div className="space-y-1">
+        <h3 className="text-xl font-semibold tracking-tight">{heading}</h3>
+        {builder && groups.size > 0 && (
+          <p className="text-xs text-muted-foreground">
+            <T>Test approved tasks together on a local copy of staging.</T>
+          </p>
+        )}
+      </div>
+      {featured && report(featured)}
       {problem}
-      {builder &&
-        Array.from(groups, ([key, items]) => (
+      {builder && current && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-sm font-medium">
+              <T>Build a batch</T>
+            </h4>
+            {choices.length > 1 && (
+              <div className="min-w-0 overflow-x-auto">
+                <ToggleGroup
+                  aria-label={gt`Batches`}
+                  value={[current.first.threadId]}
+                  onValueChange={([taskId]) => {
+                    if (taskId) navigate({ tab: "batches", taskId });
+                  }}
+                >
+                  {choices.map(({ key, first, items }) => (
+                    <ToggleGroupItem key={key} value={first.threadId}>
+                      {project(first.projectId)}
+                      {choices.some(
+                        (other) => other.key !== key && other.first.projectId === first.projectId,
+                      ) && (
+                        <>
+                          {" "}
+                          · {first.stagingBranch ?? "staging"} ·{" "}
+                          {first.site ? siteLabels.kind(first.site) : gt`Local runs`}
+                        </>
+                      )}
+                      <Badge variant="secondary">{items.length}</Badge>
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </div>
+            )}
+          </div>
           <BatchSelection
-            key={key}
-            items={items}
-            title={project(items[0]!.projectId)}
-            disabled={pending || activeProjects.has(items[0]!.projectId)}
+            key={current.key}
+            items={current.items}
+            title={project(current.first.projectId)}
+            disabled={pending || activeProjects.has(current.first.projectId)}
             onStart={canTest ? (selection) => submit("test", selection) : undefined}
-            picked={p.picked[key]}
-            setPicked={(ids) => p.setPicked({ ...p.picked, [key]: ids })}
+            picked={p.picked[current.key]}
+            setPicked={(ids) => p.setPicked({ ...p.picked, [current.key]: ids })}
           />
-        ))}
+        </section>
+      )}
       {!visible.length && (!builder || !groups.size) && (
         <div className="space-y-3 rounded-xl border bg-card p-5 text-sm">
           <p>
@@ -364,34 +525,30 @@ export function AsanaLocalActivity(p: ActivityProps) {
           </Button>
         </div>
       )}
-      {ordered.length > 0 && (
-        <>
+      {remaining.length > 0 && (
+        <section className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h4 className="flex items-center gap-2 text-sm font-medium">
-              <LayersIcon className="size-4 text-muted-foreground" />
-              <T>Reports</T>
+              {builder ? gt`Recent reports` : gt`Other batches`}
+              <Badge variant="secondary">{remaining.length}</Badge>
             </h4>
-            {visible.length > count && (
+            {remaining.length > count && (
               <InlineButton tone="muted" onClick={() => setAll(!all)}>
                 {all ? gt`Show less` : gt`Show all`}
               </InlineButton>
             )}
           </div>
-          <div className="divide-y overflow-hidden rounded-xl border bg-card">
-            {ordered.slice(0, all ? undefined : count).map((batch) => (
-              <ReportRow
-                key={batch.id}
-                title={project(batch.projectId)}
-                batch={batch}
-                open={() => {
-                  setError(null);
-                  navigate({ tab: view.tab, id: batch.id });
-                }}
-              />
-            ))}
-          </div>
-        </>
+          {rows(remaining.slice(0, all ? undefined : count))}
+        </section>
       )}
+      <AutoRunGroup
+        label={staging ? gt`Verified on staging` : gt`All PRs created`}
+        count={history.length}
+        collapsed={!staging || history.length > 5}
+      >
+        {rows(history)}
+      </AutoRunGroup>
+      {archive}
     </section>
   );
 }
@@ -414,9 +571,10 @@ function BatchSelection(p: {
     : p.items.slice(0, ASANA_BATCH_LIMIT);
   const selectedSet = new Set(selected);
   return (
-    <div className="space-y-3 rounded-xl border bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="divide-y rounded-xl border bg-card px-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
+          <LayersIcon className="size-4 text-muted-foreground" />
           <span className="truncate">{p.title}</span>
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <GitBranchIcon className="size-3.5" />
@@ -424,22 +582,12 @@ function BatchSelection(p: {
           </span>
           {first.site && <Badge variant="secondary">{siteLabels.kind(first.site)}</Badge>}
         </div>
-        {first.site && p.onStart && (
-          <Button
-            size="sm"
-            disabled={p.disabled || !selected.length}
-            onClick={() => p.onStart?.(selected)}
-          >
-            <PlayIcon />
-            <T>Test batch locally</T> · {selected.length}
-          </Button>
-        )}
       </div>
       {p.items.map((item) => {
         const checked = selectedSet.has(item);
         return (
-          <div key={item.threadId} className="flex min-h-8 min-w-0 items-center gap-2 text-sm">
-            <label className="flex min-w-0 flex-1 items-center gap-2">
+          <div key={item.threadId} className="flex min-w-0 items-center gap-3 py-3 text-sm">
+            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
               {first.site && p.onStart && (
                 <Checkbox
                   aria-label={gt`Select ${{ task: item.key }}`}
@@ -455,8 +603,14 @@ function BatchSelection(p: {
                   }
                 />
               )}
-              <code className="shrink-0 text-xs text-muted-foreground">{item.key}</code>
-              <span className="truncate">{taskTitle(item)}</span>
+              <span className="min-w-0">
+                <span className="block wrap-anywhere font-medium @xl:truncate">
+                  {taskTitle(item)}
+                </span>
+                <code className="mt-1 block truncate text-xs text-muted-foreground">
+                  {item.key} · {item.branch}
+                </code>
+              </span>
             </label>
             <InlineButton
               tone="muted"
@@ -468,11 +622,28 @@ function BatchSelection(p: {
           </div>
         );
       })}
-      <p className="text-xs text-muted-foreground">
-        {first.site
-          ? gt`One temporary site for all selected tasks. No push or deployment.`
-          : gt`Undo approval and verify with Magento or Craft CMS to test this task in a batch.`}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+        <div className="space-y-1 text-xs text-muted-foreground">
+          {first.site && p.onStart && (
+            <p>{gt`${{ count: selected.length }} of ${{ limit: p.items.length }} selected`}</p>
+          )}
+          <p>
+            {first.site
+              ? gt`One temporary site for all selected tasks. No push or deployment.`
+              : gt`Undo approval and verify with Magento or Craft CMS to test this task in a batch.`}
+          </p>
+        </div>
+        {first.site && p.onStart && (
+          <Button
+            size="sm"
+            disabled={p.disabled || !selected.length}
+            onClick={() => p.onStart?.(selected)}
+          >
+            <PlayIcon />
+            <T>Test batch locally</T>
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -554,7 +725,8 @@ function ReportRow({ batch, title, open }: { batch: AsanaBatch; title: string; o
   return (
     <button type="button" onClick={open} className="w-full text-start focus-visible:outline-ring">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-3 hover:bg-accent/50">
-        <div className="min-w-0 flex-1">
+        <LayersIcon className="hidden size-4 shrink-0 text-muted-foreground @xl:block" />
+        <div className="min-w-0 basis-full @xl:flex-1">
           <div className="truncate text-sm font-medium">
             {title} · {heading}
           </div>
@@ -563,15 +735,15 @@ function ReportRow({ batch, title, open }: { batch: AsanaBatch; title: string; o
           </div>
         </div>
         {stage?.verifiedAt ? (
-          <span className="text-xs text-muted-foreground">{gt`${{ open: batch.tasks.filter((t) => t.prNumber).length }} of ${{ total: batch.tasks.length }} PRs open`}</span>
+          <span className="text-xs text-muted-foreground">{gt`${{ open: batch.tasks.filter((t) => t.prNumber).length }} of ${{ total: batch.tasks.length }} PRs created`}</span>
         ) : batch.status === "checking" || stage?.status === "checking" ? (
           <span className="text-xs text-muted-foreground">
             {done}/{batch.tasks.length}
           </span>
         ) : null}
-        <span className="hidden text-xs text-muted-foreground sm:inline">{when}</span>
+        <span className="hidden text-xs text-muted-foreground @2xl:inline">{when}</span>
         {badge}
-        <ChevronRightIcon className="size-4 text-muted-foreground" />
+        <ChevronRightIcon className="ml-auto size-4 shrink-0 text-muted-foreground" />
       </div>
     </button>
   );
@@ -581,6 +753,7 @@ function BatchReport(
   p: DraftProps & {
     batch: AsanaBatch;
     target: AsanaStaging | undefined;
+    onArchive: ((task: AsanaBatchTask) => void) | undefined;
     onDeliver: ((input: AsanaBatchAction) => void) | undefined;
     error: string | null;
     title: string;
@@ -622,27 +795,49 @@ function BatchReport(
         }
       : undefined;
   const delivery = view.tab === "delivery";
+  const deployment = (!delivery || stage?.problem || stage?.status !== "verified") &&
+    (view.tab !== "batches" || stage) && (
+      <DeploymentPanel
+        batch={batch}
+        target={target}
+        disabled={p.disabled || stale}
+        onDeploy={
+          action && p.onDeliver ? (kind) => p.onDeliver?.({ ...action, action: kind }) : undefined
+        }
+      />
+    );
+  const shownTasks = delivery ? batch.tasks.filter((t) => t.archivedAt === undefined) : batch.tasks;
   const focus =
-    batch.tasks.find((t) => t.threadId === view.taskId) ??
-    batch.tasks.find(
+    shownTasks.find((t) => t.threadId === view.taskId) ??
+    shownTasks.find(
       (t) => t.stagingFailure || ["failed", "conflict", "changed"].includes(t.status),
     ) ??
-    batch.tasks.find((t) => stage?.verifiedAt && !t.prNumber) ??
-    batch.tasks[0];
+    shownTasks.find((t) => stage?.verifiedAt && !t.prNumber) ??
+    shownTasks[0];
   return (
     <div className="divide-y rounded-xl border bg-card text-sm">
       <div className="space-y-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h3 className="wrap-anywhere text-base font-semibold">
-              {p.title} · {delivery ? gt`Delivery` : heading}
+              {p.title}
+              {view.tab === "batches" && <> · {heading}</>}
             </h3>
             <div className="mt-1 break-all text-xs text-muted-foreground">
-              <code>
-                {base}
-                {batch.baseSha ? ` · ${batch.baseSha.slice(0, 10)}` : ""}
-              </code>{" "}
-              · {when}
+              {view.tab === "staging" && !stage && target ? (
+                <span className="flex items-center gap-1.5">
+                  <CloudUploadIcon className="size-3.5" />
+                  {target.origin}
+                </span>
+              ) : (
+                <>
+                  <code>
+                    {base}
+                    {batch.baseSha ? ` · ${batch.baseSha.slice(0, 10)}` : ""}
+                  </code>{" "}
+                  · {when}
+                </>
+              )}
             </div>
           </div>
           {active && p.onStop && (
@@ -677,9 +872,9 @@ function BatchReport(
         {delivery ? (
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {badge}
-            {gt`${{ open: batch.tasks.filter((t) => t.prNumber).length }} of ${{ total: batch.tasks.length }} PRs open`}
+            {gt`${{ open: shownTasks.filter((t) => t.prNumber).length }} of ${{ total: shownTasks.length }} PRs created`}
           </div>
-        ) : !stage ? (
+        ) : !stage && view.tab !== "staging" ? (
           <div className="flex flex-wrap items-center gap-2">
             {badge}
             <span className="text-xs text-muted-foreground">
@@ -701,30 +896,22 @@ function BatchReport(
           !active &&
           !stale &&
           stage &&
-          batch.tasks.some((t) => !t.prNumber) &&
+          shownTasks.some((t) => !t.prNumber) &&
           (!target || !sameStagingTarget(target, stage.target)) && (
             <p role="status" className="text-xs text-warning-foreground">
               <T>Check the staging settings and task approvals before continuing.</T>
             </p>
           )}
-        {(!delivery || stage?.problem || stage?.status !== "verified") &&
-          (view.tab !== "batches" || stage) && (
-            <DeploymentPanel
-              batch={batch}
-              target={target}
-              disabled={p.disabled || stale}
-              onDeploy={
-                action && p.onDeliver
-                  ? (kind) => p.onDeliver?.({ ...action, action: kind })
-                  : undefined
-              }
-            />
-          )}
+        {stage && deployment}
         {(stale ||
           stage?.problem === "moved" ||
           stage?.problem === "changed" ||
           (batch.mode === "check" && !active && batch.status === "passed")) && (
-          <Button size="sm" variant="outline" onClick={() => navigate({ tab: "batches" })}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => navigate({ tab: "batches", ...(focus && { taskId: focus.threadId }) })}
+          >
             <T>Review batch</T>
           </Button>
         )}
@@ -750,7 +937,7 @@ function BatchReport(
           <p
             className="text-xs text-muted-foreground"
             role="status"
-          >{gt`${{ passed: batch.tasks.filter((t) => t.status === "passed").length }} of ${{ total: batch.tasks.length }} passed locally`}</p>
+          >{gt`${{ passed: shownTasks.filter((t) => t.status === "passed").length }} of ${{ total: shownTasks.length }} passed locally`}</p>
         )}
         {batch.problem && (
           <p role="status" className="text-sm text-warning-foreground">
@@ -759,7 +946,7 @@ function BatchReport(
         )}
         {batch.problem === "cleanup" && <code className="break-all text-xs">{batch.id}</code>}
       </div>
-      {batch.tasks.map((task) => {
+      {shownTasks.map((task) => {
         const run = runsByThread.get(task.threadId);
         const draftKey = `${batch.id}\0${stage?.commit ?? ""}\0${task.threadId}`;
         const failed = Boolean(
@@ -769,14 +956,23 @@ function BatchReport(
           task.status === "changed",
         );
         return (
-          <Collapsible key={task.threadId} defaultOpen={task === focus || (!view.taskId && failed)}>
+          <Collapsible
+            key={task.threadId}
+            defaultOpen={
+              (task === focus && (delivery || Boolean(view.id) || Boolean(view.submitted))) ||
+              (!view.taskId && failed)
+            }
+          >
             <CollapsibleTrigger className="group w-full p-4 text-start">
-              <div className="flex items-start gap-3">
+              <div className="flex items-center gap-3">
+                {delivery && (
+                  <PullRequestGlyph.pullRequest className="size-4 shrink-0 text-muted-foreground" />
+                )}
                 <div className="min-w-0 flex-1 space-y-1">
-                  <h4 className="wrap-anywhere font-medium">
-                    {task.key} · {taskTitle(task)}
-                  </h4>
-                  <code className="break-all text-xs text-muted-foreground">{task.branch}</code>
+                  <h4 className="wrap-anywhere font-medium">{taskTitle(task)}</h4>
+                  <code className="block truncate text-xs text-muted-foreground group-data-panel-open:whitespace-normal group-data-panel-open:break-all">
+                    {task.key} · {task.branch}
+                  </code>
                 </div>
                 {stage?.verifiedAt && stage.task === task.threadId && stage.status === "opening" ? (
                   <Badge variant="info">{deploymentLabels.opening}</Badge>
@@ -784,6 +980,15 @@ function BatchReport(
                   <Badge variant="success">
                     <T>PR</T> {"#"}
                     {task.prNumber}
+                  </Badge>
+                ) : delivery &&
+                  stage?.status === "verified" &&
+                  task.stagingEvidence?.revision === stage.commit &&
+                  !p.disabled &&
+                  action &&
+                  sameStagingTarget(action.target, stage.target) ? (
+                  <Badge variant="info">
+                    <T>Ready for PR</T>
                   </Badge>
                 ) : stage && task.stagingFailure ? (
                   <Badge variant="warning">
@@ -824,7 +1029,34 @@ function BatchReport(
                     ))}
                   </ul>
                 )}
-                <RunFiles run={task} />
+                {delivery &&
+                  stage?.verifiedAt &&
+                  task.stagingEvidence?.revision === stage.commit && (
+                    <TaskDelivery
+                      task={task}
+                      stage={stage}
+                      disabled={active || p.disabled}
+                      gid={run?.gid}
+                      edits={p.drafts[draftKey]}
+                      onEdit={(next) => p.onEdit(draftKey, next)}
+                      onCreate={
+                        action && p.onDeliver && sameStagingTarget(action.target, stage.target)
+                          ? () =>
+                              p.onDeliver?.({ ...action, action: "pr", threadId: task.threadId })
+                          : undefined
+                      }
+                    />
+                  )}
+                <RunFiles run={task}>
+                  {p.onArchive && (
+                    <span className="ms-auto">
+                      <Button size="sm" variant="ghost" onClick={() => p.onArchive?.(task)}>
+                        <ArchiveIcon />
+                        <T>Archive</T>
+                      </Button>
+                    </span>
+                  )}
+                </RunFiles>
                 {failed && (
                   <div className="flex flex-wrap items-center gap-2">
                     {run && (
@@ -867,7 +1099,19 @@ function BatchReport(
                   </p>
                 )}
                 {task.stagingEvidence ? (
-                  <StagingComparison task={task} />
+                  delivery ? (
+                    <Collapsible>
+                      <CollapsibleTrigger className="group flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
+                        <ChevronRightIcon className="size-3 group-data-panel-open:rotate-90" />
+                        <T>Visual comparison</T>
+                      </CollapsibleTrigger>
+                      <CollapsiblePanel animate={false}>
+                        <StagingComparison task={task} />
+                      </CollapsiblePanel>
+                    </Collapsible>
+                  ) : (
+                    <StagingComparison task={task} />
+                  )
                 ) : stage ? (
                   <details className="space-y-2 text-xs">
                     <summary className="cursor-pointer text-muted-foreground">
@@ -878,29 +1122,12 @@ function BatchReport(
                 ) : (
                   <RunEvidence run={task} removed={!active && batch.problem !== "cleanup"} />
                 )}
-                {delivery &&
-                  stage?.verifiedAt &&
-                  task.stagingEvidence?.revision === stage.commit && (
-                    <TaskDelivery
-                      task={task}
-                      stage={stage}
-                      disabled={active || p.disabled}
-                      gid={run?.gid}
-                      edits={p.drafts[draftKey]}
-                      onEdit={(next) => p.onEdit(draftKey, next)}
-                      onCreate={
-                        action && p.onDeliver && sameStagingTarget(action.target, stage.target)
-                          ? () =>
-                              p.onDeliver?.({ ...action, action: "pr", threadId: task.threadId })
-                          : undefined
-                      }
-                    />
-                  )}
               </div>
             </CollapsiblePanel>
           </Collapsible>
         );
       })}
+      {!stage && deployment}
     </div>
   );
 }
@@ -945,7 +1172,7 @@ function DeploymentPanel({
     ? batch.tasks.filter((t) => t.stagingEvidence?.revision === last.commit).length
     : 0;
   return (
-    <div className="space-y-2 rounded-lg border bg-card px-3 py-3 text-xs">
+    <div className={last ? "space-y-2 border-t pt-3 text-xs" : "space-y-2 p-4 text-xs"}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="flex items-center gap-1.5 text-sm font-medium">
           <GitBranchIcon className="size-4" />
@@ -955,10 +1182,12 @@ function DeploymentPanel({
           {shown.repository} · {batch.stagingBranch}
         </code>
       </div>
-      <p className="break-all">
-        {shown.origin}
-        {last?.commit ? " · " + last.commit.slice(0, 10) : ""}
-      </p>
+      {last && (
+        <p className="break-all">
+          {shown.origin}
+          {last.commit ? " · " + last.commit.slice(0, 10) : ""}
+        </p>
+      )}
       {shown.workflow && (
         <code className="block break-all text-muted-foreground">{shown.workflow}</code>
       )}
@@ -1174,8 +1403,8 @@ function TaskDelivery(p: {
   const language = p.edits?.language ?? (DUTCH_TASK_RE.test(task.name) ? "nl" : "en");
   const text = p.edits?.[language] ?? draftText(task, language, stage.target.origin);
   return (
-    <div className="divide-y rounded-lg border bg-card text-xs">
-      <div className="space-y-2.5 p-3">
+    <div className="divide-y border-y text-xs">
+      <div className="space-y-2.5 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="flex items-center gap-2 text-sm font-medium">
             <T>Asana draft</T>
@@ -1234,7 +1463,7 @@ function TaskDelivery(p: {
           <T>Attach the screenshots manually. Nothing is posted to Asana.</T>
         </p>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 py-3">
         <div className="flex min-w-0 items-center gap-2">
           <PullRequestGlyph.pullRequest className="size-4 shrink-0" />
           <code className="break-all">{task.branch} → master</code>

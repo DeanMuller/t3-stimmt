@@ -151,6 +151,8 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.asanaBatchAction) {
     const action = payload?.action;
     if (action === "stop") return [AuthOrchestrationOperateScope];
+    if (action === "archive" || action === "restore")
+      return [AuthOrchestrationOperateScope, AuthFilesystemReadScope];
     return [
       AuthOrchestrationOperateScope,
       AuthFilesystemReadScope,

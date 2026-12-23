@@ -87,6 +87,12 @@ describe("RPC authorization scopes", () => {
     expect(clientRpcRequiredScopes(WS_METHODS.asanaBatchAction, { action: "stop" })).toEqual([
       AuthOrchestrationOperateScope,
     ]);
+    for (const action of ["archive", "restore"]) {
+      expect(clientRpcRequiredScopes(WS_METHODS.asanaBatchAction, { action })).toEqual([
+        AuthOrchestrationOperateScope,
+        AuthFilesystemReadScope,
+      ]);
+    }
     for (const action of ["deploy", "retry", "pr"]) {
       expect(clientRpcRequiredScopes(WS_METHODS.asanaBatchAction, { action })).toEqual([
         AuthOrchestrationOperateScope,

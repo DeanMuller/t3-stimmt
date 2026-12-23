@@ -46,7 +46,13 @@ import {
   withModelAssessment,
 } from "./asanaTriage.ts";
 import { localCheck } from "./AsanaLocalVerification.ts";
-import { batchSelection, makeBatchWorktree, makeDelivery, nextDeployment } from "./AsanaBatches.ts";
+import {
+  batchSelection,
+  changeDeliveryArchive,
+  makeBatchWorktree,
+  makeDelivery,
+  nextDeployment,
+} from "./AsanaBatches.ts";
 import { githubRepository, makeStagingHost } from "./AsanaStagingHost.ts";
 import * as AsanaAutoRun from "./AsanaAutoRun.ts";
 import * as AsanaService from "./AsanaService.ts";
@@ -220,6 +226,44 @@ describe("AsanaService", () => {
       }),
     ).toBeUndefined();
     expect(nextDeployment(verified, { ...pr, version: 1 })?.task).toBe(threadId);
+
+    const archive = {
+      action: "archive" as const,
+      threadId,
+      id: batch.id,
+      userGid: batch.userGid,
+      workspaceGid: batch.workspaceGid,
+      version: 1,
+    };
+    expect(changeDeliveryArchive(pushed, archive, 10)).toBeUndefined();
+    expect(
+      changeDeliveryArchive(verified, { ...archive, workspaceGid: "other" }, 10),
+    ).toBeUndefined();
+    expect(
+      changeDeliveryArchive(
+        { ...verified, deployment: { ...verified.deployment, status: "opening" } },
+        archive,
+        10,
+      ),
+    ).toBeUndefined();
+    const other = { ...batch.tasks[0]!, threadId: ThreadId.make("two"), prNumber: 42 };
+    const archived = changeDeliveryArchive(
+      { ...verified, tasks: [...verified.tasks, other] },
+      archive,
+      10,
+    )!;
+    expect(archived.tasks[0]?.archivedAt).toBe(10);
+    expect(archived.tasks[1]).toEqual(other);
+    expect(nextDeployment(archived, { ...pr, version: 2 })).toBeUndefined();
+    expect(changeDeliveryArchive(archived, { ...archive, action: "restore" }, 20)).toBeUndefined();
+    const restored = changeDeliveryArchive(
+      archived,
+      { ...archive, version: 2, action: "restore" },
+      20,
+    )!;
+    expect(restored.tasks).toEqual([...verified.tasks, other]);
+    expect(nextDeployment(restored, { ...pr, version: 1 })).toBeUndefined();
+    expect(nextDeployment(restored, { ...pr, version: 3 })?.task).toBe(threadId);
   });
   it("only sends a batch to a single staging site with one agreed login", () => {
     const projectId = ProjectId.make("shop");

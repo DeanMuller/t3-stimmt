@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
+  ASANA_LOCAL_LIMIT,
   DEFAULT_SERVER_SETTINGS,
   asanaNeedsBrief,
   asanaRunModel,
@@ -22,6 +23,8 @@ import * as Equal from "effect/Equal";
 import { T, useGT } from "gt-react";
 import {
   ActivityIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
   ArrowUpRightIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -64,6 +67,7 @@ import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
 import {
   AsanaSiteOptions,
+  AutoRunGroup,
   BriefField,
   hasAvailableModel,
   taskTitle,
@@ -399,17 +403,18 @@ function RunBadge({ run }: { run: AsanaLocalRun }) {
 
 export function LocalRunHistory({
   runs,
+  verifiedApprovals,
   selected,
   onCheck,
 }: {
   runs: ReadonlyArray<AsanaLocalRun>;
+  verifiedApprovals: ReadonlySet<string>;
   selected: string | undefined;
   onCheck?: ((run: AsanaLocalRun) => void) | undefined;
 }) {
   const gt = useGT();
-  const { navigate } = useAutoRun();
+  const { navigate, project } = useAutoRun();
   const format = useClientSettings((s) => s.timestampFormat);
-  const [expanded, setExpanded] = useState(false);
   const current = selected ? runs.find((run) => run.threadId === selected) : undefined;
   if (current)
     return (
@@ -419,48 +424,87 @@ export function LocalRunHistory({
         onCheck={onCheck ? () => onCheck(current) : undefined}
       />
     );
-  const sorted = runs.toSorted(
-    (a, b) => Number(isAsanaLocalActive(b)) - Number(isAsanaLocalActive(a)),
-  );
+  const review = [],
+    active = [],
+    problems = [],
+    approved = [],
+    previous = [];
+  for (const run of runs) {
+    if (isAsanaLocalActive(run)) active.push(run);
+    else if (run.status === "review") review.push(run);
+    else if (run.status === "failed" || run.status === "blocked") problems.push(run);
+    else if (
+      run.status === "approved" &&
+      !verifiedApprovals.has(`${run.threadId}\0${run.updatedAt}`)
+    )
+      approved.push(run);
+    else previous.push(run);
+  }
+  const groups = [
+    [gt`Check required`, problems, false],
+    [gt`Ready for review`, review, false],
+    [gt`In progress`, active, false],
+    [gt`Approved for batch`, approved, true],
+    [gt`Previous runs`, previous, true],
+  ] as const;
   return (
-    <section className="space-y-2">
-      <div className="flex items-center justify-between">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <ActivityIcon className="size-4 text-muted-foreground" />
+    <section className="[&>section]:mb-5">
+      <div className="mb-5 space-y-1">
+        <h3 className="text-xl font-semibold tracking-tight">
           <T>Local runs</T>
-          <Badge variant="secondary">{runs.length}</Badge>
         </h3>
-        {runs.length > 3 && (
-          <InlineButton onClick={() => setExpanded(!expanded)}>
-            {expanded ? gt`Show less` : gt`Show all`}
-          </InlineButton>
-        )}
+        <p className="text-xs text-muted-foreground">{gt`${{ count: active.length }} of ${{ limit: ASANA_LOCAL_LIMIT }} slots in use`}</p>
       </div>
-      <div className="divide-y overflow-hidden rounded-xl border bg-card">
-        {sorted.slice(0, expanded ? undefined : 3).map((run) => (
-          <button
-            key={run.threadId}
-            type="button"
-            className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-3 text-left hover:bg-accent/50 focus-visible:outline-ring"
-            onClick={() => navigate({ tab: "local", id: run.threadId })}
-          >
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium">
-                {run.key} · {taskTitle(run)}
-              </div>
-              <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                <GitBranchIcon className="size-3.5 shrink-0" />
-                <code className="truncate">{run.branch}</code>
-              </div>
-            </div>
-            <span className="hidden text-xs text-muted-foreground sm:inline">
-              {formatShortTimestamp(new Date(run.updatedAt).toISOString(), format)}
-            </span>
-            <RunBadge run={run} />
-            <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
-          </button>
-        ))}
-      </div>
+      {groups.map(([label, items, collapsed]) => (
+        <AutoRunGroup key={label} label={label} count={items.length} collapsed={collapsed}>
+          <div className="divide-y overflow-hidden rounded-xl border bg-card">
+            {items.map((run) => (
+              <button
+                key={run.threadId}
+                type="button"
+                onClick={() => navigate({ tab: "local", id: run.threadId })}
+                className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-3 text-start hover:bg-accent/50 focus-visible:outline-ring @xl:flex"
+              >
+                {isAsanaLocalActive(run) ? (
+                  <ActivityIcon className="size-4 shrink-0 text-info" />
+                ) : run.status === "blocked" || run.status === "failed" ? (
+                  <CircleAlertIcon className="size-4 shrink-0 text-warning-foreground" />
+                ) : run.status === "stopped" ? (
+                  <SquareIcon className="size-4 shrink-0 text-muted-foreground" />
+                ) : (
+                  <CircleCheckIcon className="size-4 shrink-0 text-success" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="wrap-anywhere text-sm font-medium @xl:truncate">
+                    {taskTitle(run)}
+                  </div>
+                  <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                    <code>{run.key}</code>
+                    <span className="truncate">{project(run.projectId)}</span>
+                    <span className="hidden min-w-0 items-center gap-1 @3xl:flex">
+                      <GitBranchIcon className="size-3.5 shrink-0" />
+                      <code className="truncate">{run.branch}</code>
+                    </span>
+                  </div>
+                </div>
+                <span className="hidden text-xs text-muted-foreground @xl:inline">
+                  {formatShortTimestamp(new Date(run.updatedAt).toISOString(), format)}
+                </span>
+                <span className="col-start-2 row-start-2">
+                  {run.status === "review" ? (
+                    <span className="text-xs text-muted-foreground">
+                      {gt`Changed files`} · {run.fileCount}
+                    </span>
+                  ) : (
+                    <RunBadge run={run} />
+                  )}
+                </span>
+                <ChevronRightIcon className="col-start-3 row-start-1 row-end-3 size-4 shrink-0 text-muted-foreground" />
+              </button>
+            ))}
+          </div>
+        </AutoRunGroup>
+      ))}
     </section>
   );
 }
@@ -914,7 +958,10 @@ function RunDetail({ run, onCheck }: { run: AsanaLocalRun; onCheck?: (() => void
                 </Button>
               )}
               {run.site && (
-                <Button disabled={busy} onClick={() => navigate({ tab: "batches" })}>
+                <Button
+                  disabled={busy}
+                  onClick={() => navigate({ tab: "batches", taskId: run.threadId })}
+                >
                   <T>Review batch</T>
                   <ChevronRightIcon />
                 </Button>

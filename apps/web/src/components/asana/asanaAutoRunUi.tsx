@@ -20,7 +20,7 @@ import {
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
-import { ArrowUpRightIcon, CheckIcon, CopyIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CopyIcon } from "lucide-react";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -37,11 +37,55 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { useSecretSources } from "../settings/SecretSourceInput";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
+import { Badge } from "../ui/badge";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+
+export function AutoRunGroup({
+  label,
+  count,
+  children,
+  collapsed = false,
+  color = "secondary",
+}: {
+  label: string;
+  count: number;
+  children: ReactNode;
+  collapsed?: boolean;
+  color?: "success" | "warning" | "secondary";
+}) {
+  if (!count) return null;
+  const title = (
+    <>
+      {label}
+      <Badge variant={color}>{count}</Badge>
+    </>
+  );
+  if (!collapsed)
+    return (
+      <section className="space-y-2">
+        <h4 className="flex items-center gap-2 text-sm font-medium">{title}</h4>
+        {children}
+      </section>
+    );
+  return (
+    <div className="border-t">
+      <Collapsible>
+        <CollapsibleTrigger className="group flex min-h-11 w-full items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-ring">
+          <ChevronRightIcon className="size-4 group-data-panel-open:rotate-90" />
+          {title}
+        </CollapsibleTrigger>
+        <CollapsiblePanel animate={false} className="mb-3">
+          {children}
+        </CollapsiblePanel>
+      </Collapsible>
+    </div>
+  );
+}
 
 export type AsanaView = {
   tab: "overview" | "triage" | "local" | "batches" | "staging" | "delivery";

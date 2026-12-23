@@ -29,9 +29,11 @@ import {
   CircleCheckIcon,
   ClockIcon,
   CloudUploadIcon,
+  EllipsisIcon,
+  SearchIcon,
+  XIcon,
   FolderGit2Icon,
   GitBranchIcon,
-  HistoryIcon,
   LayersIcon,
   LayoutDashboardIcon,
   ListChecksIcon,
@@ -57,6 +59,7 @@ import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { AsanaBatchProgress } from "./AsanaBatchProgress";
@@ -69,6 +72,7 @@ import {
   AsanaStagingOptions,
   AsanaTaskLink,
   AutoRunCtx,
+  AutoRunGroup,
   BriefField,
   COMPLEXITY_BADGE,
   OptionSelect,
@@ -203,33 +207,61 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
     setEditing(false);
   };
 
-  const controls =
-    config && configured ? (
-      <div className="flex flex-wrap items-center gap-2">
-        {canEdit && (
-          <Button
-            size="sm"
-            variant="outline"
+  const configure = () => {
+    setError(null);
+    setEditing(true);
+    props.resetScrollTop();
+  };
+  const triage = view.tab === "triage" && configured;
+  const actions = (
+    <Menu>
+      <MenuTrigger aria-label={gt`More actions`} render={<Button size="icon-sm" variant="ghost" />}>
+        <EllipsisIcon />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        {config && configured && canEdit && (
+          <MenuItem
             disabled={disabled}
             onClick={() => void runCommand({ ...config, enabled: !config.enabled })}
           >
             {config.enabled ? <PauseIcon /> : <PlayIcon />}
             {config.enabled ? <T>Pause</T> : <T>Resume</T>}
-          </Button>
+          </MenuItem>
         )}
-        {canScan && (
-          <Button
-            size="sm"
-            variant={state.history.length ? "outline" : "default"}
-            disabled={disabled}
-            onClick={() => void runCommand()}
-          >
-            <ScanSearchIcon />
-            {running ? gt`Scanning Asana` : gt`Scan now`}
-          </Button>
+        {!configuring && canEdit && (
+          <MenuItem disabled={disabled} onClick={configure}>
+            <SlidersHorizontalIcon />
+            <T>Configure</T>
+          </MenuItem>
         )}
-      </div>
-    ) : null;
+        <MenuItem
+          onClick={() => {
+            setPreview("code");
+            props.resetScrollTop();
+          }}
+        >
+          <LayersIcon />
+          <T>Example batch</T>
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
+  const controls = (
+    <div className="flex items-center gap-1">
+      {canScan && configured && (
+        <Button
+          size="sm"
+          variant={state.history.length ? "outline" : "default"}
+          disabled={disabled}
+          onClick={() => void runCommand()}
+        >
+          <ScanSearchIcon />
+          {running ? gt`Scanning Asana` : gt`Scan now`}
+        </Button>
+      )}
+      {triage && actions}
+    </div>
+  );
 
   const schedule = (
     <span aria-live="polite" className="flex flex-wrap items-center gap-1.5">
@@ -250,11 +282,6 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
     </span>
   );
 
-  const configure = () => {
-    setError(null);
-    setEditing(true);
-    props.resetScrollTop();
-  };
   const navTabs = [
     ["overview", gt`Overview`, LayoutDashboardIcon],
     ["triage", gt`Triage`, ListChecksIcon],
@@ -264,38 +291,21 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
     ["delivery", gt`Delivery`, PullRequestGlyph.pullRequest],
   ] as const;
 
+  const brand = (
+    <div className="flex min-w-0 items-center justify-between gap-1">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <h2 className="text-xl font-semibold tracking-tight">
+          {configuring ? gt`Configure auto-run` : gt`Auto-run`}
+        </h2>
+        <span className="truncate text-sm text-muted-foreground">{props.workspace}</span>
+      </div>
+      {!triage && (!configuring || (!configured && !editing)) && actions}
+    </div>
+  );
   return (
     <AutoRunCtx.Provider value={env}>
       <section className="@container mx-auto flex w-full max-w-6xl flex-col gap-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <h2 className="text-xl font-semibold tracking-tight">
-              {configuring ? gt`Configure auto-run` : gt`Auto-run`}
-            </h2>
-            <span className="truncate text-sm text-muted-foreground">{props.workspace}</span>
-          </div>
-          {(!configuring || (!configured && !editing)) && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setPreview("code");
-                  props.resetScrollTop();
-                }}
-              >
-                <LayersIcon />
-                <T>Example batch</T>
-              </Button>
-              {!configuring && canEdit && (
-                <Button size="sm" variant="outline" disabled={disabled} onClick={configure}>
-                  <SlidersHorizontalIcon />
-                  <T>Configure</T>
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
+        {configuring && brand}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -328,24 +338,27 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
             {local.error && <RetryAlert error={local.error} onRetry={local.refresh} />}
             {reports.error && <RetryAlert error={reports.error} onRetry={reports.refresh} />}
             <div className="grid gap-5 @5xl:grid-cols-[11rem_minmax(0,1fr)] @5xl:gap-8">
-              <nav
-                aria-label={gt`Auto-run`}
-                className="grid min-w-0 grid-cols-3 gap-1 rounded-lg bg-muted p-1 @2xl:grid-cols-6 @5xl:sticky @5xl:top-2 @5xl:flex @5xl:flex-col @5xl:self-start @5xl:bg-transparent @5xl:p-0"
-              >
-                {navTabs.map(([tab, title, Icon]) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    aria-current={tab === view.tab ? "page" : undefined}
-                    onClick={() => navigate({ tab })}
-                    className="flex min-h-8 min-w-0 items-center justify-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-ring aria-[current=page]:bg-background aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=page]:shadow-xs pointer-coarse:min-h-11 @5xl:justify-start @5xl:text-sm @5xl:aria-[current=page]:bg-accent"
-                  >
-                    <Icon className="hidden size-4 shrink-0 @5xl:block" />
-                    <span className="wrap-anywhere">{title}</span>
-                  </button>
-                ))}
-              </nav>
-              <div className="min-w-0 space-y-6">
+              <div className="min-w-0 space-y-4 @5xl:sticky @5xl:top-2 @5xl:self-start">
+                {brand}
+                <nav
+                  aria-label={gt`Auto-run`}
+                  className="grid min-w-0 grid-cols-3 gap-1 rounded-lg bg-muted p-1 @2xl:grid-cols-6 @5xl:flex @5xl:flex-col @5xl:bg-transparent @5xl:p-0"
+                >
+                  {navTabs.map(([tab, title, Icon]) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      aria-current={tab === view.tab ? "page" : undefined}
+                      onClick={() => navigate({ tab })}
+                      className="flex min-h-8 min-w-0 items-center justify-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-ring aria-[current=page]:bg-background aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=page]:shadow-xs pointer-coarse:min-h-11 @5xl:justify-start @5xl:text-sm @5xl:aria-[current=page]:bg-accent"
+                    >
+                      <Icon className="hidden size-4 shrink-0 @5xl:block" />
+                      <span className="wrap-anywhere">{title}</span>
+                    </button>
+                  ))}
+                </nav>
+              </div>
+              <div className="min-w-0 space-y-5">
                 {view.tab === "overview" &&
                 (configured || local.data?.length || reports.data?.length) ? (
                   <AsanaOverview
@@ -358,28 +371,21 @@ export default function AsanaAutoRunDashboard(props: DashboardProps) {
                   />
                 ) : null}
                 {view.tab === "triage" && configured && config && (
-                  <>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <h3 className="text-base font-semibold">
-                        <T>Triage</T>
-                      </h3>
-                      {controls}
-                    </div>
-                    <ScanResults
-                      key={`${environmentId}\0${config.userGid}\0${config.workspaceGid}`}
-                      briefs={briefs}
-                      setBriefs={setBriefs}
-                      picked={picked}
-                      setPicked={setPicked}
-                      runs={local.data ?? []}
-                      canStart={canStart && local.isSuccess}
-                      state={state}
-                      config={config}
-                      projects={props.projects}
-                      busy={disabled}
-                      onOverride={canOverride ? (input) => runCommand(undefined, input) : undefined}
-                    />
-                  </>
+                  <ScanResults
+                    controls={controls}
+                    key={`${environmentId}\0${config.userGid}\0${config.workspaceGid}`}
+                    briefs={briefs}
+                    setBriefs={setBriefs}
+                    picked={picked}
+                    setPicked={setPicked}
+                    runs={local.data ?? []}
+                    canStart={canStart && local.isSuccess}
+                    state={state}
+                    config={config}
+                    projects={props.projects}
+                    busy={disabled}
+                    onOverride={canOverride ? (input) => runCommand(undefined, input) : undefined}
+                  />
                 )}
                 {!configured && (view.tab === "overview" || view.tab === "triage") && (
                   <p className="text-sm text-muted-foreground">
@@ -793,6 +799,7 @@ function AutoRunSettings(
 }
 
 function ScanResults(p: {
+  controls: ReactNode;
   briefs: Record<string, string>;
   setBriefs: (v: Record<string, string>) => void;
   picked: string[];
@@ -812,6 +819,12 @@ function ScanResults(p: {
   const [filter, setFilter] = useState("");
   const [detailFilter, setDetailFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [available, setAvailable] = useState(false);
+  const closeSearch = () => {
+    setSearching(false);
+    setSearch("");
+  };
 
   const term = search.trim().toLowerCase();
   const latest = p.state.history[0];
@@ -827,7 +840,6 @@ function ScanResults(p: {
 
   const views: ReadonlyArray<readonly [string, string, (t: AsanaAutoRunTask) => boolean]> = [
     ["", gt`All tasks`, () => true],
-    ["selectable", gt`Available to run`, isAsanaLocalRunnable],
     ["model", gt`Model estimates`, (t) => Boolean(t.explanation)],
     ["conflict", gt`Task ID conflicts`, (t) => Boolean(t.titleKey)],
     ["work", gt`Existing work`, (t) => Boolean(t.work && t.work !== "unchecked")],
@@ -840,7 +852,9 @@ function ScanResults(p: {
   ];
   const [, viewLabel, viewMatches] = views.find(([k]) => k === detailFilter) ?? views[0]!;
 
+  let allCount = 0;
   let eligibleCount = 0;
+  let totalEligible = 0;
   let filteredCount = 0;
   const selected: AsanaAutoRunTask[] = [];
   const grouped: Record<
@@ -850,7 +864,7 @@ function ScanResults(p: {
   for (const task of results) {
     const runnable = isAsanaLocalRunnable(task);
     if (runnable) {
-      eligibleCount++;
+      totalEligible++;
       if (pickedSet.has(task.gid)) selected.push(task);
     }
     if (
@@ -861,12 +875,15 @@ function ScanResults(p: {
         Boolean(task.key?.toLowerCase().includes(term)) ||
         Boolean(task.titleKey?.toLowerCase().includes(term)))
     ) {
+      allCount++;
+      if (runnable) eligibleCount++;
+      if (available && !runnable) continue;
       grouped[task.decision].push({ task, runnable });
       filteredCount++;
     }
   }
   const limit = Math.min(
-    eligibleCount,
+    totalEligible,
     Math.max(0, ASANA_LOCAL_LIMIT - p.runs.filter(isAsanaLocalActive).length),
   );
   const locked = p.busy || changed || latest?.failure !== null;
@@ -929,8 +946,17 @@ function ScanResults(p: {
           <T>These results use the previous status filters. Scan again to apply your changes.</T>
         </p>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-y py-3">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
+        <h3 className="text-xl font-semibold tracking-tight">
+          <T>Triage</T>
+        </h3>
+        {p.controls}
+        <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {!p.config.enabled && (
+            <span className="text-warning-foreground">
+              <T>Scans paused</T>
+            </span>
+          )}
           {success ? (
             <>
               <span className="flex items-center gap-1.5">
@@ -956,54 +982,149 @@ function ScanResults(p: {
             </span>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <OptionSelect
-            value={detailFilter}
-            display={viewLabel}
-            label={gt`Filter by check`}
-            options={views.map(([k, l]) => [k, l] as const)}
-            onChange={setDetailFilter}
-          />
-          <OptionSelect
-            value={filter}
-            display={mappings.get(filter)?.name ?? gt`All projects`}
-            label={gt`Filter by project`}
-            wrap="max-w-60"
-            options={[
-              ["", gt`All projects`],
-              ...p.config.projects.map((c) => [c.gid, c.name] as const),
-            ]}
-            onChange={setFilter}
-          />
-        </div>
       </div>
       {success && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-sm font-medium">
-            {gt`All tasks`} · {filteredCount}
-          </span>
-          <div className="w-full sm:w-56">
-            <Input
-              type="search"
-              size="sm"
-              value={search}
-              onChange={(e) => setSearch(e.currentTarget.value)}
-              placeholder={gt`Search by title or task ID`}
-              aria-label={gt`Search by title or task ID`}
-            />
+        <>
+          <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-2 border-b">
+            {searching ? (
+              <div className="flex min-w-32 flex-1 items-center gap-1 py-1">
+                <Input
+                  autoFocus
+                  type="search"
+                  size="sm"
+                  value={search}
+                  onChange={(e) => setSearch(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      closeSearch();
+                    }
+                  }}
+                  placeholder={gt`Search by title or task ID`}
+                  aria-label={gt`Search by title or task ID`}
+                />
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={gt`Close search`}
+                  onClick={closeSearch}
+                >
+                  <XIcon />
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-x-4">
+                {(
+                  [
+                    [false, gt`All tasks`, allCount],
+                    [true, gt`Available to run`, eligibleCount],
+                  ] as const
+                ).map(([only, label, count]) => (
+                  <button
+                    type="button"
+                    key={label}
+                    aria-pressed={available === only}
+                    onClick={() => setAvailable(only)}
+                    className="-mb-px flex min-h-11 items-center gap-1.5 border-b-2 border-transparent text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-ring aria-pressed:border-foreground aria-pressed:text-foreground @xl:text-sm"
+                  >
+                    {label}
+                    <Badge variant="secondary">{count}</Badge>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              {!searching && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={gt`Search`}
+                  onClick={() => setSearching(true)}
+                >
+                  <SearchIcon />
+                  <span className="hidden @xl:inline">
+                    <T>Search</T>
+                  </span>
+                </Button>
+              )}
+              <Popover>
+                <PopoverTrigger
+                  aria-label={gt`Filters`}
+                  render={<Button size="sm" variant="ghost" />}
+                >
+                  <ListFilterIcon />
+                  <span className="hidden @xl:inline">
+                    <T>Filters</T>
+                  </span>
+                </PopoverTrigger>
+                <PopoverPopup align="end" width="sm">
+                  <div className="grid gap-3 text-xs text-muted-foreground">
+                    <div className="grid gap-1">
+                      {gt`Filter by check`}
+                      <OptionSelect
+                        value={detailFilter}
+                        display={viewLabel}
+                        label={gt`Filter by check`}
+                        options={views.map(([k, l]) => [k, l] as const)}
+                        onChange={setDetailFilter}
+                      />
+                    </div>
+                    <div className="grid gap-1">
+                      {gt`Filter by project`}
+                      <OptionSelect
+                        value={filter}
+                        display={mappings.get(filter)?.name ?? gt`All projects`}
+                        label={gt`Filter by project`}
+                        wrap="max-w-60"
+                        options={[
+                          ["", gt`All projects`],
+                          ...p.config.projects.map((c) => [c.gid, c.name] as const),
+                        ]}
+                        onChange={setFilter}
+                      />
+                    </div>
+                    {(filter || detailFilter) && (
+                      <InlineButton
+                        onClick={() => {
+                          setFilter("");
+                          setDetailFilter("");
+                        }}
+                      >
+                        <T>Clear filters</T>
+                      </InlineButton>
+                    )}
+                  </div>
+                </PopoverPopup>
+              </Popover>
+            </div>
           </div>
-        </div>
+          {(filter || detailFilter || (searching && available)) && (
+            <div className="flex flex-wrap gap-2">
+              {searching && available && (
+                <Button size="sm" variant="secondary" onClick={() => setAvailable(false)}>
+                  <T>Available to run</T>
+                  <XIcon />
+                </Button>
+              )}
+              {detailFilter && (
+                <Button size="sm" variant="secondary" onClick={() => setDetailFilter("")}>
+                  {viewLabel}
+                  <XIcon />
+                </Button>
+              )}
+              {filter && (
+                <Button size="sm" variant="secondary" onClick={() => setFilter("")}>
+                  <span className="max-w-40 truncate">{mappings.get(filter)?.name ?? filter}</span>
+                  <XIcon />
+                </Button>
+              )}
+            </div>
+          )}
+        </>
       )}
-      {p.canStart && success && (eligibleCount > 0 || p.picked.length > 0) && (
+      {p.canStart && success && (p.picked.length > 0 || (!limit && eligibleCount > 0)) && (
         <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Button
-              size="sm"
-              variant={detailFilter === "selectable" ? "secondary" : "ghost"}
-              onClick={() => setDetailFilter(detailFilter === "selectable" ? "" : "selectable")}
-            >
-              <T>Available to run</T> · {eligibleCount}
-            </Button>
             <span role="status" className="text-muted-foreground">
               {limit
                 ? gt`${{ count: selected.length }} of ${{ limit }} selected`
@@ -1015,20 +1136,22 @@ function ScanResults(p: {
               </InlineButton>
             )}
           </div>
-          <LocalRunSelection
-            briefs={p.briefs}
-            setBriefs={p.setBriefs}
-            config={p.config}
-            scanAt={success.finishedAt}
-            projects={p.projects}
-            tasks={selected}
-            disabled={locked || selected.length > limit}
-            onStarted={() => {
-              p.setPicked([]);
-              p.setBriefs({});
-              navigate({ tab: "local" });
-            }}
-          />
+          {selected.length > 0 && (
+            <LocalRunSelection
+              briefs={p.briefs}
+              setBriefs={p.setBriefs}
+              config={p.config}
+              scanAt={success.finishedAt}
+              projects={p.projects}
+              tasks={selected}
+              disabled={locked || selected.length > limit}
+              onStarted={() => {
+                p.setPicked([]);
+                p.setBriefs({});
+                navigate({ tab: "local" });
+              }}
+            />
+          )}
         </div>
       )}
       {!filteredCount && (
@@ -1039,14 +1162,15 @@ function ScanResults(p: {
           ) : success ? (
             <>
               <T>No matching Asana tasks</T>
-              {(filter || detailFilter || search) && (
+              {(filter || detailFilter || search || available) && (
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => {
                     setFilter("");
                     setDetailFilter("");
-                    setSearch("");
+                    setAvailable(false);
+                    closeSearch();
                   }}
                 >
                   <T>Clear filters</T>
@@ -1058,168 +1182,186 @@ function ScanResults(p: {
           )}
         </div>
       )}
-      {groups.map(([key, label, color]) => {
-        const rows = grouped[key];
-        if (!rows.length) return null;
-        const ordered = rows.toSorted((a, b) => Number(b.runnable) - Number(a.runnable));
-        return (
-          <section key={key}>
-            <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
-              {label}
-              <Badge variant={color}>{ordered.length}</Badge>
-            </h3>
-            <div className="divide-y rounded-xl border bg-card px-3">
-              {ordered.map(({ task, runnable }) => {
-                const mapping = mappings.get(task.projectGid);
-                const reason =
-                  task.reason === "existing" && task.work
-                    ? workLabels[task.work]
-                    : labels[task.reason];
-                const isPicked = pickedSet.has(task.gid);
-                return (
-                  <div key={task.gid} className="flex items-start gap-3">
-                    <div className="flex h-[4.25rem] shrink-0 items-center">
-                      {p.canStart && runnable ? (
-                        <Checkbox
-                          variant="contrast"
-                          aria-label={gt`Select ${{ task: task.key }}`}
-                          checked={isPicked}
-                          disabled={locked || (!isPicked && selected.length >= limit)}
-                          onCheckedChange={(checked) =>
-                            p.setPicked((prev) =>
-                              checked ? [...prev, task.gid] : prev.filter((g) => g !== task.gid),
-                            )
-                          }
-                        />
-                      ) : (
-                        <LockKeyholeIcon
-                          aria-hidden="true"
-                          className="size-4 text-muted-foreground"
-                        />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <details className="group">
-                        <summary className="flex cursor-pointer list-none items-center gap-3 rounded-sm py-3 pr-1 hover:bg-accent/50 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-                          <div className="min-w-0 flex-1">
-                            <div className="wrap-anywhere text-sm font-medium group-not-open:truncate">
-                              {asanaTaskDisplayTitle({ name: task.name, customId: task.key })}
-                            </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                              {task.key && <code>{task.key}</code>}
-                              {task.titleKey && (
-                                <Badge variant="warning">
-                                  {labels.keyConflict} · {task.titleKey}
-                                </Badge>
-                              )}
-                              <span className="truncate">{mapping?.name}</span>
-                              {task.status && <span className="truncate">· {task.status}</span>}
-                              {runnable && asanaNeedsBrief(task) && (
-                                <Badge variant="outline">
-                                  <T>Brief required</T>
-                                </Badge>
-                              )}
-                              {task.override && <Badge variant="info">{labels.override}</Badge>}
-                            </div>
-                            <p className="mt-1 text-xs text-muted-foreground sm:hidden">{reason}</p>
-                          </div>
-                          <span className="hidden max-w-60 text-end text-xs text-muted-foreground sm:block">
-                            {reason}
-                          </span>
-                          <div className="flex w-20 shrink-0 justify-end">
-                            {!task.assessment && task.complexity === "unclear" ? (
-                              <span className="text-right text-xs text-muted-foreground">{gt`Not scored`}</span>
-                            ) : (
-                              <Badge variant={COMPLEXITY_BADGE[task.complexity]}>
-                                {levels[task.complexity]}
-                              </Badge>
-                            )}
-                          </div>
-                          <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground group-open:rotate-90" />
-                        </summary>
-                        {task.assessment && (
-                          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2.5 text-xs">
-                            <div className="min-w-40 flex-1 space-y-1">
-                              <p className="font-medium">
-                                {labels[task.assessment.reason]} ·{" "}
-                                {levels[task.assessment.complexity]}
-                              </p>
-                              {task.explanation && (
-                                <p className="wrap-anywhere text-muted-foreground">
-                                  {task.explanation}
-                                </p>
-                              )}
-                              {!runnable && task.assessment.complexity === "high" && (
-                                <p>
-                                  <T>
-                                    A complexity override cannot make a high-risk task eligible.
-                                  </T>
-                                </p>
-                              )}
-                              {task.work === "unchecked" && task.reason !== "unchecked" && (
-                                <p>{labels.unchecked}</p>
-                              )}
-                            </div>
-                            {success && p.onOverride && (
-                              <OptionSelect
-                                value={task.override ?? ""}
-                                display={task.override ? levels[task.override] : gt`Use estimate`}
-                                label={gt`Override complexity`}
-                                disabled={locked}
-                                wrap="min-w-36"
-                                options={[
-                                  ["", gt`Use estimate`],
-                                  ...(["low", "medium", "high", "unclear"] as const).map(
-                                    (level) => [level, levels[level]] as const,
-                                  ),
-                                ]}
-                                onChange={(value) => {
-                                  if (value === (task.override ?? "")) return;
-                                  void p.onOverride?.({
-                                    userGid: p.config.userGid,
-                                    workspaceGid: p.config.workspaceGid,
-                                    scanAt: success.finishedAt,
-                                    gid: task.gid,
-                                    modifiedAt: task.modifiedAt,
-                                    previous: task.override ?? null,
-                                    complexity: value === "" ? null : (value as AsanaComplexity),
-                                  });
-                                }}
-                              />
-                            )}
-                          </div>
+      <div className="[&>section]:mb-5">
+        {groups.map(([key, label, color]) => {
+          const rows = grouped[key];
+          if (!rows.length) return null;
+          const ordered = rows.toSorted((a, b) => Number(b.runnable) - Number(a.runnable));
+          return (
+            <AutoRunGroup
+              key={key}
+              label={label}
+              color={color}
+              count={ordered.length}
+              collapsed={
+                (key === "manual" || key === "skipped") &&
+                !term &&
+                !filter &&
+                !detailFilter &&
+                !available
+              }
+            >
+              <div className="divide-y rounded-xl border bg-card px-3">
+                {ordered.map(({ task, runnable }) => {
+                  const mapping = mappings.get(task.projectGid);
+                  const reason =
+                    task.reason === "existing" && task.work
+                      ? workLabels[task.work]
+                      : labels[task.reason];
+                  const isPicked = pickedSet.has(task.gid);
+                  return (
+                    <div key={task.gid} className="flex items-start gap-3">
+                      <div className="flex h-[4.25rem] shrink-0 items-center">
+                        {p.canStart && runnable ? (
+                          <Checkbox
+                            variant="contrast"
+                            aria-label={gt`Select ${{ task: task.key }}`}
+                            checked={isPicked}
+                            disabled={locked || (!isPicked && selected.length >= limit)}
+                            onCheckedChange={(checked) =>
+                              p.setPicked((prev) =>
+                                checked ? [...prev, task.gid] : prev.filter((g) => g !== task.gid),
+                              )
+                            }
+                          />
+                        ) : (
+                          <LockKeyholeIcon
+                            aria-hidden="true"
+                            className="size-4 text-muted-foreground"
+                          />
                         )}
-                        <div className="flex flex-wrap items-center gap-3 pb-3 text-xs text-muted-foreground">
-                          <span className="flex items-center gap-1">
-                            <FolderGit2Icon className="size-3.5" />
-                            {mapping ? project(mapping.projectId) : gt`Project unavailable`}
-                          </span>
-                          {task.branch && (
-                            <code className="flex items-center gap-1 break-all">
-                              <GitBranchIcon className="size-3.5 shrink-0" />
-                              {task.branch}
-                            </code>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <details className="group">
+                          <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-sm py-3 pr-1 hover:bg-accent/50 @xl:flex focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                            <div className="min-w-0 flex-1">
+                              <div className="wrap-anywhere text-sm font-medium @xl:group-not-open:truncate">
+                                {asanaTaskDisplayTitle({ name: task.name, customId: task.key })}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                                {task.key && <code>{task.key}</code>}
+                                {task.titleKey && (
+                                  <Badge variant="warning">
+                                    {labels.keyConflict} · {task.titleKey}
+                                  </Badge>
+                                )}
+                                <span className="truncate">{mapping?.name}</span>
+                                {task.status && <span className="truncate">· {task.status}</span>}
+                                {runnable && asanaNeedsBrief(task) && (
+                                  <Badge variant="outline">
+                                    <T>Brief required</T>
+                                  </Badge>
+                                )}
+                                {task.override && <Badge variant="info">{labels.override}</Badge>}
+                              </div>
+                              {task.reason !== "keyConflict" && (
+                                <p className="mt-1 text-xs text-muted-foreground @3xl:hidden">
+                                  {reason}
+                                </p>
+                              )}
+                            </div>
+                            <span className="hidden max-w-60 text-end text-xs text-muted-foreground @3xl:block">
+                              {task.reason !== "keyConflict" && reason}
+                            </span>
+                            <div className="col-start-1 flex shrink-0 @xl:w-20 @xl:justify-end">
+                              {!task.assessment && task.complexity === "unclear" ? (
+                                <span className="text-right text-xs text-muted-foreground">{gt`Not scored`}</span>
+                              ) : (
+                                <Badge variant={COMPLEXITY_BADGE[task.complexity]}>
+                                  {levels[task.complexity]}
+                                </Badge>
+                              )}
+                            </div>
+                            <ChevronRightIcon className="col-start-2 row-start-1 row-end-3 size-4 shrink-0 text-muted-foreground group-open:rotate-90" />
+                          </summary>
+                          {task.assessment && (
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2.5 text-xs">
+                              <div className="min-w-40 flex-1 space-y-1">
+                                <p className="font-medium">
+                                  {labels[task.assessment.reason]} ·{" "}
+                                  {levels[task.assessment.complexity]}
+                                </p>
+                                {task.explanation && (
+                                  <p className="wrap-anywhere text-muted-foreground">
+                                    {task.explanation}
+                                  </p>
+                                )}
+                                {!runnable && task.assessment.complexity === "high" && (
+                                  <p>
+                                    <T>
+                                      A complexity override cannot make a high-risk task eligible.
+                                    </T>
+                                  </p>
+                                )}
+                                {task.work === "unchecked" && task.reason !== "unchecked" && (
+                                  <p>{labels.unchecked}</p>
+                                )}
+                              </div>
+                              {success && p.onOverride && (
+                                <OptionSelect
+                                  value={task.override ?? ""}
+                                  display={task.override ? levels[task.override] : gt`Use estimate`}
+                                  label={gt`Override complexity`}
+                                  disabled={locked}
+                                  wrap="min-w-36"
+                                  options={[
+                                    ["", gt`Use estimate`],
+                                    ...(["low", "medium", "high", "unclear"] as const).map(
+                                      (level) => [level, levels[level]] as const,
+                                    ),
+                                  ]}
+                                  onChange={(value) => {
+                                    if (value === (task.override ?? "")) return;
+                                    void p.onOverride?.({
+                                      userGid: p.config.userGid,
+                                      workspaceGid: p.config.workspaceGid,
+                                      scanAt: success.finishedAt,
+                                      gid: task.gid,
+                                      modifiedAt: task.modifiedAt,
+                                      previous: task.override ?? null,
+                                      complexity: value === "" ? null : (value as AsanaComplexity),
+                                    });
+                                  }}
+                                />
+                              )}
+                            </div>
                           )}
-                          <AsanaTaskLink projectGid={task.projectGid} gid={task.gid} withIcon />
-                        </div>
-                      </details>
-                      {isPicked && p.canStart && runnable && (
-                        <BriefField
-                          task={task}
-                          className="grid gap-1.5 pb-3 text-xs"
-                          value={p.briefs[task.gid] ?? ""}
-                          onChange={(v) => p.setBriefs({ ...p.briefs, [task.gid]: v })}
-                        />
-                      )}
+                          <div className="flex flex-wrap items-center gap-3 pb-3 text-xs text-muted-foreground">
+                            <span className="flex items-center gap-1">
+                              <FolderGit2Icon className="size-3.5" />
+                              {mapping ? project(mapping.projectId) : gt`Project unavailable`}
+                            </span>
+                            {task.branch && (
+                              <code className="flex items-center gap-1 break-all">
+                                <GitBranchIcon className="size-3.5 shrink-0" />
+                                {task.branch}
+                              </code>
+                            )}
+                            <AsanaTaskLink projectGid={task.projectGid} gid={task.gid} withIcon />
+                          </div>
+                        </details>
+                        {isPicked && p.canStart && runnable && (
+                          <BriefField
+                            task={task}
+                            className="grid gap-1.5 pb-3 text-xs"
+                            value={p.briefs[task.gid] ?? ""}
+                            onChange={(v) => p.setBriefs({ ...p.briefs, [task.gid]: v })}
+                          />
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        );
-      })}
-      <ScanHistory state={p.state} />
+                  );
+                })}
+              </div>
+            </AutoRunGroup>
+          );
+        })}
+        {p.state.history.length > 0 && (
+          <div className="border-t">
+            <ScanHistory state={p.state} />
+          </div>
+        )}
+      </div>
     </>
   );
 }
@@ -1290,12 +1432,18 @@ function AsanaOverview(p: {
   const testedApprovals = new Set<string>();
   const completed: AsanaBatch[] = [];
   let featured: AsanaBatch | undefined;
-  for (const b of p.batches) {
+  const visibleBatches: AsanaBatch[] = [];
+  for (const batch of p.batches) {
+    if (batch.mode === "test" && batch.status !== "stopped")
+      for (const t of batch.tasks)
+        if (t.approvedAt !== undefined) testedApprovals.add(`${t.threadId}\0${t.approvedAt}`);
+    const b = batch.tasks.some((t) => t.archivedAt !== undefined)
+      ? { ...batch, tasks: batch.tasks.filter((t) => t.archivedAt === undefined) }
+      : batch;
+    if (!b.tasks.length) continue;
+    visibleBatches.push(b);
     if (b.deployment?.verifiedAt) completed.push(b);
     if (b.mode === "test") {
-      if (b.status !== "stopped")
-        for (const t of b.tasks)
-          if (t.approvedAt !== undefined) testedApprovals.add(`${t.threadId}\0${t.approvedAt}`);
       const key = `${b.projectId}\0${b.stagingBranch}`;
       if (!seenTargets.has(key)) {
         seenTargets.add(key);
@@ -1304,8 +1452,8 @@ function AsanaOverview(p: {
       }
     }
   }
-  const activeReports = p.batches.filter((b) => isAsanaBatchActive(b) && b !== featured);
-  const attention = p.batches.filter(
+  const activeReports = visibleBatches.filter((b) => isAsanaBatchActive(b) && b !== featured);
+  const attention = visibleBatches.filter(
     (b) =>
       !isAsanaBatchActive(b) &&
       ((currentSet.has(b) &&
@@ -1544,13 +1692,15 @@ function AsanaOverview(p: {
                     <span className="min-w-0 flex-1 truncate">
                       {project(b.projectId)} · {b.tasks.map((t) => t.key).join(", ")}
                     </span>
-                    <span className="text-xs text-muted-foreground">{gt`${{ open: b.tasks.filter((t) => t.prNumber).length }} of ${{ total: b.tasks.length }} PRs open`}</span>
+                    <span className="text-xs text-muted-foreground">{gt`${{ open: b.tasks.filter((t) => t.prNumber).length }} of ${{ total: b.tasks.length }} PRs created`}</span>
                     <ChevronRightIcon className="size-4" />
                   </button>
                 ))}
               </details>
             )}
-            <ScanHistory state={p.state} />
+            <div className="px-4">
+              <ScanHistory state={p.state} />
+            </div>
           </div>
         </section>
       )}
@@ -1571,11 +1721,10 @@ function ScanHistory({ state }: { state: AsanaAutoRunState }) {
   if (!state.history.length) return null;
   return (
     <details className="group">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
-        <HistoryIcon className="size-4 text-muted-foreground" />
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <ChevronRightIcon className="size-4 group-open:rotate-90" />
         <T>Scan history</T>
         <Badge variant="secondary">{state.history.length}</Badge>
-        <ChevronRightIcon className="ml-auto size-4 group-open:rotate-90" />
       </summary>
       <div className="divide-y">
         {state.history.map((run) => (

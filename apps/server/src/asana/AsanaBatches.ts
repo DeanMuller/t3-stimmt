@@ -44,6 +44,7 @@ type Problem = NonNullable<AsanaBatch["problem"]>;
 type DeployProblem = NonNullable<AsanaDeployment["problem"]>;
 type Selection = Extract<AsanaBatchAction, { tasks: unknown }>;
 type DeliveryAction = Extract<AsanaBatchAction, { target: unknown }>;
+type ArchiveAction = Extract<AsanaBatchAction, { action: "archive" | "restore" }>;
 type Update = (
   id: string,
   patch: Partial<AsanaBatch>,
@@ -194,6 +195,33 @@ export const makeBatchWorktree = Effect.gen(function* () {
   return { resolve, related, create, remove, apply, intact };
 });
 
+export function changeDeliveryArchive(
+  batch: AsanaBatch,
+  input: ArchiveAction,
+  now: number,
+): AsanaBatch | undefined {
+  const stage = batch.deployment;
+  const task = batch.tasks.find((t) => t.threadId === input.threadId);
+  if (
+    batch.id !== input.id ||
+    batch.workspaceGid !== input.workspaceGid ||
+    batch.userGid !== input.userGid ||
+    !stage?.verifiedAt ||
+    isAsanaBatchActive(batch) ||
+    stage.version !== input.version ||
+    !task ||
+    (task.archivedAt !== undefined) === (input.action === "archive")
+  )
+    return;
+  return {
+    ...batch,
+    deployment: { ...stage, version: stage.version + 1 },
+    tasks: batch.tasks.map((t) =>
+      t === task ? { ...t, archivedAt: input.action === "archive" ? now : undefined } : t,
+    ),
+  };
+}
+
 export function nextDeployment(
   batch: AsanaBatch,
   input: DeliveryAction,
@@ -207,7 +235,9 @@ export function nextDeployment(
     (input.action === "pr" &&
       (!last?.verifiedAt ||
         !last.commit ||
-        !batch.tasks.some((t) => t.threadId === input.threadId && !t.prNumber)))
+        !batch.tasks.some(
+          (t) => t.threadId === input.threadId && !t.prNumber && t.archivedAt === undefined,
+        )))
   )
     return;
   return {
@@ -797,7 +827,10 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
           conflicts: [],
         })),
       };
-      const keep = rows.filter((r, i) => i < 19 || isAsanaBatchActive(r));
+      const keep = rows.filter(
+        (r, i) =>
+          i < 19 || isAsanaBatchActive(r) || r.tasks.some((t) => t.archivedAt !== undefined),
+      );
       yield* save([batch, ...keep]);
       jobs.set(batch.id, yield* forkTask(scope, execute(batch, runs)));
       const keepSet = new Set(keep);
@@ -812,11 +845,20 @@ export const makeBatches = Effect.fn("AsanaLocalRuns.makeBatches")(function* (
     lock.withPermits(1),
   );
 
+  const setArchived = Effect.fn("AsanaLocalRuns.setArchived")(function* (input: ArchiveAction) {
+    const rows = yield* SubscriptionRef.get(state);
+    const batch = rows.find((b) => b.id === input.id);
+    const next = batch && changeDeliveryArchive(batch, input, yield* Clock.currentTimeMillis);
+    if (!next) return yield* failure("Check the current delivery and task, then try again.");
+    yield* save(rows.map((row) => (row === batch ? next : row)));
+  }, lock.withPermits(1));
+
   const action = Effect.fn("AsanaLocalRuns.batchAction")(function* (input: AsanaBatchAction) {
     if (corruptError) return yield* corruptError;
     yield* asana.verifyWorkspace(input);
     if ("target" in input) return yield* deliver(input);
-    if (input.action !== "stop") return yield* start(input);
+    if ("tasks" in input) return yield* start(input);
+    if (input.action !== "stop") return yield* setArchived(input);
     const row = (yield* SubscriptionRef.get(state)).find(
       (item) =>
         item.id === input.id &&

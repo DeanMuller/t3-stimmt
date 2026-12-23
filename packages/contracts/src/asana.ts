@@ -539,6 +539,13 @@ export const AsanaBatchAction = Schema.Union([
   Schema.Struct({ ...releaseAction, action: Schema.Literal("pr"), threadId: ThreadId }),
   Schema.Struct({
     ...AsanaWorkspaceSelection.fields,
+    action: Schema.Literals(["archive", "restore"]),
+    id: TrimmedNonEmptyString,
+    threadId: ThreadId,
+    version: NonNegativeInt,
+  }),
+  Schema.Struct({
+    ...AsanaWorkspaceSelection.fields,
     action: Schema.Literals(["check", "test"]),
     tasks: Schema.Array(Schema.Struct({ threadId: ThreadId, updatedAt: Schema.Number })).check(
       Schema.isMinLength(1),
@@ -578,6 +585,7 @@ export const AsanaBatchTask = Schema.Struct({
   stagingFailure: Schema.optional(AsanaSiteFailure),
   prCommit: Schema.optional(Schema.String),
   prNumber: Schema.optional(NonNegativeInt),
+  archivedAt: Schema.optional(Schema.Number),
 });
 export type AsanaBatchTask = typeof AsanaBatchTask.Type;
 
