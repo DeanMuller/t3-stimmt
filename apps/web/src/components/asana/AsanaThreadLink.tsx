@@ -1,5 +1,5 @@
 import type { AsanaMatchableThread } from "@t3tools/client-runtime/asana-quick-run";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { ArrowUpRightIcon, MessagesSquareIcon } from "lucide-react";
 import { Badge } from "../ui/badge";

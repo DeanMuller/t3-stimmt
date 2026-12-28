@@ -1,7 +1,7 @@
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
-import { GitRefName } from "@t3tools/contracts";
+import { GitRefName } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 

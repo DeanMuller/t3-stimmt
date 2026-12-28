@@ -13,10 +13,12 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import {
   AsanaServiceError,
-  ProjectId,
   type AsanaComment,
   type AsanaConnectInput,
   type AsanaConnectionSource,
@@ -36,7 +38,8 @@ import {
   type AsanaTaskSummary,
   type AsanaUser,
   type AsanaWorkspace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";

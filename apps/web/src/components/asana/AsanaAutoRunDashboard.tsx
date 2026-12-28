@@ -19,9 +19,8 @@ import {
   type AsanaBatchReport,
   type AsanaComplexity,
   type AsanaLocalRun,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
+import { type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import {
   ActivityIcon,

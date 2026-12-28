@@ -11,7 +11,7 @@ import {
   type AsanaAutoRunTask,
   type AsanaLocalStart,
   type AsanaScan,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

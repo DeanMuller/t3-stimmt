@@ -1,6 +1,7 @@
 import type { AsanaThreadMatch } from "@t3tools/client-runtime/asana-quick-run";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { AsanaTaskSummary, EnvironmentId } from "@t3tools/contracts";
+import type { AsanaTaskSummary } from "@t3tools/contracts/asana";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, Var } from "gt-react";
 import {
   ArrowUpRightIcon,

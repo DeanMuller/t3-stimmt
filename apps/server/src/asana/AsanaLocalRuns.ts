@@ -1,16 +1,14 @@
 import {
   ASANA_LOCAL_LIMIT,
   AsanaLocalRun,
-  CommandId,
-  MessageId,
-  ThreadId,
   isAsanaLocalActive,
   type AsanaBatchReport,
   type AsanaBatchAction,
   type AsanaLocalAction,
   type AsanaLocalStart,
   type AsanaServiceError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

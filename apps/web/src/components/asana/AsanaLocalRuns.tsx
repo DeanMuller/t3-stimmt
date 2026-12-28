@@ -4,7 +4,6 @@ import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   ASANA_LOCAL_LIMIT,
-  DEFAULT_SERVER_SETTINGS,
   asanaNeedsBrief,
   asanaRunModel,
   isAsanaBranchName,
@@ -16,7 +15,8 @@ import {
   type AsanaLocalRun,
   type AsanaLocalStart,
   type AsanaSiteCheck,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel, getProviderOptionDescriptors } from "@t3tools/shared/model";
 import { Link } from "@tanstack/react-router";
 import * as Equal from "effect/Equal";

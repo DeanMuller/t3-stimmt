@@ -1,14 +1,15 @@
 import {
   AsanaMyTasksResult,
   AsanaServiceError,
-  WS_METHODS,
   type AsanaMyTasksInput,
   type AsanaTaskDetailInput,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   request,

@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, Var } from "gt-react";
 import { ExternalLinkIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";

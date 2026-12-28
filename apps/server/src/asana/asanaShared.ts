@@ -2,7 +2,7 @@ import {
   AsanaServiceError,
   type AsanaConnectionStatus,
   type AsanaWorkspaceSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Cause from "effect/Cause";
 import type * as Duration from "effect/Duration";

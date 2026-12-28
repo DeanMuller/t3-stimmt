@@ -14,9 +14,9 @@ import {
   type AsanaComplexity,
   type AsanaDeployment,
   type AsanaSiteCheck,
-  type EnvironmentId,
-  type ModelSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";

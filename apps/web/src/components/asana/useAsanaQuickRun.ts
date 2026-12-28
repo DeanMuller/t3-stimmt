@@ -11,20 +11,21 @@ import {
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_SERVER_SETTINGS,
   IsoDateTime,
-  isListedThreadLineage,
-  type AsanaTaskSummary,
   type EnvironmentId,
-  type ModelSelection,
-  type OrchestrationV2ThreadShell,
   type ProjectId,
-  type RuntimeMode,
-  type ServerProvider,
-  type ServerSettings,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { type AsanaTaskSummary } from "@t3tools/contracts/asana";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { type ServerProvider } from "@t3tools/contracts/server";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";

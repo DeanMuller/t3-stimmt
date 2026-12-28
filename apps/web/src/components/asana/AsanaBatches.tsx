@@ -14,7 +14,7 @@ import {
   type AsanaDeployment,
   type AsanaLocalRun,
   type AsanaStaging,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
 import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,

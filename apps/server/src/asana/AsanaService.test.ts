@@ -9,7 +9,9 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -21,14 +23,12 @@ import {
   type AsanaBatch,
   isAsanaLocalRunnable,
   asanaNeedsBrief,
-  ProviderInstanceId,
-  SecretProviderId,
-  EventId,
-  ProjectId,
-  ThreadId,
   type AsanaLocalRun,
   type AsanaTaskSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
 

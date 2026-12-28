@@ -1,11 +1,11 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import {
-  ProviderInstanceId,
-  resolveProjectProviderInstanceEnabled,
   type AsanaAutoRunTask,
   type AsanaTaskDetail,
   type AsanaWorkMatch,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { assessTask, type TaskAssessment } from "@t3tools/provider-core/server/textGeneration";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";

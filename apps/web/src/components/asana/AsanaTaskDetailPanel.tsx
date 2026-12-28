@@ -8,14 +8,9 @@ import {
   type AsanaThreadMatch,
 } from "@t3tools/client-runtime/asana-quick-run";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  isListedThreadLineage,
-  type AsanaTaskSummary,
-  type AsanaUser,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { type AsanaTaskSummary, type AsanaUser } from "@t3tools/contracts/asana";
+import { type EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckCircle2Icon,

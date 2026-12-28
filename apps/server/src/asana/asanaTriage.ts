@@ -8,8 +8,8 @@ import {
   type AsanaTaskDetail,
   type AsanaTaskSummary,
   type AsanaWorkMatch,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { TaskAssessment } from "@t3tools/provider-core/server/textGeneration";
 
 const SENSITIVE =

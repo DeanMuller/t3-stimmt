@@ -8,7 +8,7 @@ import {
   type AsanaLocalRun,
   type AsanaServiceError,
   type AsanaSiteCheck,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { AsanaMention, AsanaUser, EnvironmentId } from "@t3tools/contracts";
+import type { AsanaMention, AsanaUser } from "@t3tools/contracts/asana";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { AtSignIcon, SendIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";

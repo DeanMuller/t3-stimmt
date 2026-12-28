@@ -10,9 +10,10 @@ import {
 import { asanaErrorMessage } from "@t3tools/client-runtime/state/asana";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { AsanaTaskSummary, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { AsanaTaskSummary } from "@t3tools/contracts/asana";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import {

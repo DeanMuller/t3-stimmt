@@ -11,7 +11,7 @@ import {
   type AsanaDeployment,
   type AsanaLocalRun,
   type AsanaServiceError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

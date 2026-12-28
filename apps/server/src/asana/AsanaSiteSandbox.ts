@@ -1,4 +1,4 @@
-import type { AsanaLocalCheck, AsanaSiteCheck } from "@t3tools/contracts";
+import type { AsanaLocalCheck, AsanaSiteCheck } from "@t3tools/contracts/asana";
 
 export interface StagingBrowser {
   origin: string;

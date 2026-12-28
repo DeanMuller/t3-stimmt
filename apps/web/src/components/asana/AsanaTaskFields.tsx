@@ -1,4 +1,4 @@
-import type { AsanaTag, AsanaTaskDetail } from "@t3tools/contracts";
+import type { AsanaTag, AsanaTaskDetail } from "@t3tools/contracts/asana";
 import { T, useLocale } from "gt-react";
 import {
   CalendarIcon,

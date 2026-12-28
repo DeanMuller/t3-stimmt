@@ -2,9 +2,8 @@ import {
   asanaTaskDisplayKey,
   type AsanaProjectRef,
   type AsanaTaskSummary,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/asana";
+import { type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export { asanaTaskDisplayKey };
 
