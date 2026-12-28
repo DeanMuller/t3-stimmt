@@ -11915,6 +11915,7 @@
   "384b3b4e3537cfde": [["count", "plural", { "one": [["count"], " versão anterior no GitHub"], "other": [["count"], " versões anteriores no GitHub"] }]],
   "bf9b64067962d8fa": "O que mudou",
   "bfb881c6040ecffa": ["Alterações em ", { "i": 1, "v": "v" }],
+  "337c14c82cb5b420": "Notas da versão original",
   "bd552766bcbbe3b3": "App desktop",
   "d34613bf880c6c24": "Nada para atualizar",
   "9f1635a2f4fa4dad": [["count", "plural", { "one": ["Atualizar ", ["count"], " máquina?"], "other": ["Atualizar ", ["count"], " máquinas?"] }]],

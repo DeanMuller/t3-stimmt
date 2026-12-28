@@ -2,6 +2,10 @@
 
 ## T3 Stimmt for Apple Silicon
 
+### Merging a stable T3 Code release
+
+Stimmt and T3 Code use independent version numbers and can have different commits under the same tag. Fetch the upstream tag into a separate ref, for example `git fetch --no-tags upstream refs/tags/v0.1.18:refs/remotes/upstream/release-v0.1.18`, and merge that ref. Advance `MERGED_UPSTREAM` in [upstreamRelease.ts](../../packages/client-runtime/src/upstreamRelease.ts) to the merged stable version so the sidebar only announces later releases. Keep the desktop updater pointed at `DeanMuller/t3-stimmt` and choose the next version in the Stimmt series for the build.
+
 ### Internal releases
 
 On the signing Mac, run `T3CODE_DESKTOP_UPDATE_REPOSITORY=DeanMuller/t3-stimmt vp run dist:desktop:dmg:arm64 --build-version <version>` without `--signed`. The app uses the internal signing certificate and the built-in macOS updater. The build verifies the app's bundle ID and signing certificate before copying any artifacts. Keep the same key across versions. On a replacement Mac, import the original password-protected PKCS#12 backup into the login keychain and allow `codesign` to use the key. Keep the backup and password out of the repository and release artifacts.

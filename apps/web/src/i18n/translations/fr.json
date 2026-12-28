@@ -12016,6 +12016,7 @@
   "384b3b4e3537cfde": [["count", "plural", { "one": [["count"], " version plus ancienne sur GitHub"], "other": [["count"], " versions plus anciennes sur GitHub"] }]],
   "bf9b64067962d8fa": "Nouveautés",
   "bfb881c6040ecffa": ["Modifications dans ", { "i": 1, "v": "v" }],
+  "337c14c82cb5b420": "Notes de version du projet amont",
   "bd552766bcbbe3b3": "App de bureau",
   "d34613bf880c6c24": "Rien à mettre à jour",
   "9f1635a2f4fa4dad": [["count", "plural", { "one": ["Mettre à jour ", ["count"], " machine ?"], "other": ["Mettre à jour ", ["count"], " machines ?"] }]],

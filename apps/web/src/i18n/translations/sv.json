@@ -11697,6 +11697,7 @@
   "384b3b4e3537cfde": [["count", "plural", { "one": [["count"], " äldre version på GitHub"], "other": [["count"], " äldre versioner på GitHub"] }]],
   "bf9b64067962d8fa": "Vad har ändrats",
   "bfb881c6040ecffa": ["Ändringar i ", { "i": 1, "v": "v" }],
+  "337c14c82cb5b420": "Versionsinformation från originalprojektet",
   "bd552766bcbbe3b3": "Skrivbordsapp",
   "d34613bf880c6c24": "Inget att uppdatera",
   "9f1635a2f4fa4dad": [["count", "plural", { "one": ["Uppdatera ", ["count"], " dator?"], "other": ["Uppdatera ", ["count"], " datorer?"] }]],
